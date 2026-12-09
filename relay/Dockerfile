@@ -5,6 +5,7 @@ WORKDIR /app
 COPY relay/relay.py /app/relay.py
 COPY room /app/room
 COPY call_page.html /app/call_page.html
+COPY call_look.py /app/call_look.py
 ENV PYTHONUNBUFFERED=1 PORT=8080
 EXPOSE 8080
 CMD ["python", "relay.py"]

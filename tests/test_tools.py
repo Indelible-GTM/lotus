@@ -116,7 +116,7 @@ class Switch(Base):
             for _ in range(100):
                 if not signin.refreshing(): break
                 time.sleep(0.01)
-            relist.assert_called_once_with("codex", False)
+            relist.assert_called_once_with("codex", False, False)
         out = signin.handle({"kind": "tools"})
         self.assertEqual(out["tools"]["chatgpt"]["can"], ["Figma"])
         out = signin.handle({"kind": "tools-set", "app": "Figma", "on": "true"})

@@ -98,11 +98,16 @@ def rows(w):
     t0 = datetime.datetime.fromisoformat(L[0]["t"])
     ms = lambda l, end=0: int(((datetime.datetime.fromisoformat(l["t"]) - t0).total_seconds() + end) * 1000)
     sure, names = named(w.get("speakers"), L), renames(w["conversation"])
-    for l in lines(w["conversation"], muted=True):   # a remembered guest recognised a few lines in (speaker.Guests): their
-        if l.get("was") and l.get("guest"): names.setdefault(l["was"], l["guest"])   # lines as "Guest 2" are theirs too. The
-                                                                                     # line that says so may have been muted.
+    guests = {}
+    for l in lines(w["conversation"], muted=True):   # a line that names an earlier guest line may itself have been muted
+        if l.get("was") and l.get("guest"): names.setdefault(l["was"], l["guest"])   # the earlier lines under that label are theirs too
+        if l.get("guest"):
+            for ref in l.get("guest_from", ()): guests[ref] = l["guest"]   # earlier lines that agreed on a new voice
     # a voiceprint's name, else one the conversation settled for Lotus, else the voice's guest label (speaker.Guests)
-    who = [l["who"] or (not l.get("pid") and sure.get(l["t"][11:19])) or (guest_name(l["guest"], names) if l.get("guest") else "Unknown") for l in L]
+    who = []
+    for l in L:
+        label = l.get("guest") or guests.get(l.get("guest_line"))
+        who.append(l["who"] or (not l.get("pid") and sure.get(l["t"][11:19])) or (guest_name(label, names) if label else "Unknown"))
     if w.get("speakers"): print(f"         ({len(sure)} of the {len(w['speakers'])} speakers Lotus named for {w['conversation']} put on Unknown lines)")
     meeting = {"source": "office", "source_id": w["conversation"], "title": w.get("title") or "Office conversation",
                "started_at": t0.astimezone().isoformat(), "duration_sec": round(ms(L[-1], L[-1]["dur"]) / 1000),
@@ -146,7 +151,7 @@ def markdown(meeting, utts):
 LINE = re.compile(r"(\d\d:\d\d:\d\d) ([^:\n]{1,80}): (.*)")   # a transcript file's line, as markdown() writes it
 COPY = re.compile(r"[0-9]{8}-from-[0-9a-f]{8}\.md")             # a file of copies (attendees.py): a day's, from one person
 CALL = re.compile(r"\d{8}-\d{6}-(?!from-).+")   # a call's id (call.py): a room's is only its time, and a copy's says who it's from
-SHARED = re.compile(r"^- Shared by: (.+)'s Lotus\. Its record", re.M)       # ...and whose Lotus sent one, in its header
+SHARED = re.compile(r"^- Shared by: (.+)'s Lotus\. (?:Its record|(What was said there about work))", re.M)   # ...and whose Lotus sent one, in its header (attendees.transcript); the second is a team's
 
 
 def parse(text):
@@ -183,6 +188,12 @@ def shared(text):
     """Whose Lotus sent a copy, from its header."""
     m = SHARED.search(text.partition("\n## ")[0])
     return m[1] if m else "someone"
+
+
+def for_team(text):
+    """Whether a copy is work that was shared with their team, which they may not have been there for."""
+    m = SHARED.search(text.partition("\n## ")[0])
+    return bool(m and m[2])
 
 
 def files(folder=None):

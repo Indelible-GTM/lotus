@@ -666,7 +666,7 @@ class Words(unittest.TestCase):
         for t in (recall.OFF_SAID, recall.BACK_SAID): self.assertNotRegex(t, call.NAMED)
 
     def test_the_tile_says_so(self):
-        self.assertIn("off: 'Off the record'", call.PAGE)
+        self.assertRegex(call.PAGE, r'<div data-word="off" hidden><img alt="" [^>]*><span>Off the record</span></div>')
 
 
 if __name__ == "__main__":

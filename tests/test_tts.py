@@ -5,7 +5,7 @@ still stops it within a chunk. Needs the Lotus venv; no model, voice or network:
     .venv/bin/python -m unittest tests.test_tts
 """
 import _env  # noqa: F401  (first: the made-up team in tests/team.json)
-import concurrent.futures, os, sys, threading, time, types, unittest
+import builtins, concurrent.futures, contextlib, io, os, sys, threading, time, types, unittest
 from unittest import mock
 
 import numpy as np
@@ -51,13 +51,13 @@ class Fallback(unittest.TestCase):
         h, logs = hosted([("sleep", 0.4), 0.1])
         ok, out = self.say(h)
         self.assertFalse(ok); self.assertEqual(out, [])   # nothing of it played: Pocket says all of it
-        self.assertTrue(h.up()); self.assertIn("no audio", logs[0]); self.assertIn("Pocket for this reply", logs[0])
+        self.assertTrue(h.up()); self.assertIn("no audio", logs[0]); self.assertIn("not for this reply", logs[0])
 
     def test_three_in_a_row_is_left_alone_for_a_while(self):
         for script in ([("sleep", 0.4)], [ConnectionError("reset")], [tts.Refused("fish", 429)], [tts.Refused("fish", 500)], [], [0.1, ConnectionError("broke off")]):
             why = []; h, logs = hosted(script, note=why.append)
             for _ in range(2): self.assertFalse(self.say(h)[0]); self.assertTrue(h.up(), script); self.assertEqual(why, [])   # nothing on the page yet
-            self.say(h); self.assertFalse(h.up(), script); self.assertEqual(len(why), 1); self.assertIn("Pocket for 30 s", logs[-1])
+            self.say(h); self.assertFalse(h.up(), script); self.assertEqual(len(why), 1); self.assertIn("left alone for 30 s", logs[-1])
             h.until = 0; self.say(h); self.assertFalse(h.up())                         # tried again after it: still down, one is enough
             h.until, h.p.script = 0, [0.1]; self.assertTrue(self.say(h)[0]); self.assertIsNone(why[-1])
             h.p.script = script; self.say(h); self.assertTrue(h.up())                  # it worked in between: counted afresh
@@ -220,6 +220,81 @@ class InVoice(unittest.TestCase):
         gate.set()
         self.assertEqual(self.drain(q), []); self.assertEqual(v.hosted.p.asked, []); self.assertEqual(v.pocket, [])
 
+
+class HostedMachine(unittest.TestCase):
+    def setUp(self):
+        self.written, self.logs = [], io.StringIO()
+        out = mock.MagicMock(heard=True)
+        out.write.side_effect = self.written.append
+        modules = {"sounddevice": types.SimpleNamespace(query_devices=lambda: [], OutputStream=lambda **kw: out)}
+        import_module = builtins.__import__
+
+        def without_pocket(name, *args, **kwargs):
+            if name.split(".")[0] in {"pocket_tts", "torch"}:
+                self.fail(f"a hosted Lotus imported {name}")
+            return import_module(name, *args, **kwargs)
+
+        for patch in (mock.patch.dict(os.environ, LOTUS_TOOLS_HOME="/unused/tools", LOTUS_TTS=""),
+                      mock.patch.dict(sys.modules, modules), mock.patch("builtins.__import__", without_pocket),
+                      contextlib.redirect_stdout(self.logs)):
+            self.enterContext(patch)
+        import listener
+        self.listener = listener
+        self.enterContext(mock.patch.object(voicepick, "account", return_value=None))
+        self.enterContext(mock.patch.object(voicepick, "_read", return_value={}))
+        self.enterContext(mock.patch.object(listener.Voice, "_model", None))
+
+    def voice(self, provider):
+        with mock.patch.object(tts, "provider", return_value=provider):
+            voice = self.listener.Voice()
+        self.addCleanup(voice.made.shutdown)
+        return voice
+
+    def reply(self, voice, *pieces):
+        """A reply as Lotus hands it over: each piece made for that reply (Room.speak)."""
+        parts = self.listener.Parts()
+        for p in pieces: parts.put(voice.make(p, parts))
+        parts.put(None)
+        return parts
+
+    def test_never_imports_or_loads_pocket(self):
+        voice = self.voice(None)
+        self.assertIsNone(voice.model)
+        self.assertEqual(voice.sr, tts.Lotus.RATE)   # (and without_pocket failed it, had Voice imported pocket_tts or torch)
+
+    def test_provider_audio_reaches_playback_at_lotus_rate(self):
+        provider = Fake([0.1, 0.2])
+        with mock.patch.object(provider, "stream", wraps=provider.stream) as stream:
+            voice = self.voice(provider)
+            self.assertTrue(voice.play(self.reply(voice, "Spoken.")))
+        self.assertEqual(stream.call_args.args[:2], ("Spoken.", tts.Lotus.RATE))
+        self.assertEqual([round(float(c[0]), 1) for c in self.written], [0.1, 0.2])
+
+    def test_a_piece_that_breaks_off_plays_what_came_and_the_reply_is_unheard(self):
+        voice = self.voice(Fake([0.1, ConnectionError("broke off")]))
+        self.assertFalse(voice.play(self.reply(voice, "Half said.")))   # unheard: the owed-answer path says it again
+        self.assertEqual(len(self.written), 1)                           # streamed as it came, not held back
+        self.assertIn("no Pocket on a hosted Lotus: the reply wasn", self.logs.getvalue())
+
+    def test_missing_provider_makes_no_audio(self):
+        voice = self.voice(None)
+        self.assertFalse(voice.play(self.reply(voice, "Unspoken.")))
+        self.assertEqual(self.written, [])
+
+    def test_one_failed_piece_ends_the_reply_and_the_provider_isnt_asked_again(self):
+        provider = Fake([0.1])
+        voice = self.voice(provider)
+        with mock.patch.object(provider, "stream", side_effect=ConnectionError("down")) as stream:
+            self.assertFalse(voice.play(self.reply(voice, "One.", "Two.", "Three.", "Four.")))
+        self.assertEqual(stream.call_count, 1)   # one failed reply isn't TRIES failures, and costs one request
+        self.assertTrue(voice.hosted.up())       # so the voice isn't left alone for COOL_S over it
+
+    def test_reply_is_unheard_if_only_its_first_piece_plays(self):
+        provider = Fake([0.1])
+        voice = self.voice(provider)
+        with mock.patch.object(provider, "stream", side_effect=(iter([np.zeros(CH)]), ConnectionError("down"))):
+            self.assertFalse(voice.play(self.reply(voice, "First.", "Second.")))
+        self.assertEqual(len(self.written), 1)
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,35 +1,33 @@
-"""Hosted voices for Lotus, with Pocket TTS behind them (listener.Voice; docs/managed.md, "Voice").
+"""Hosted voices for Lotus (listener.Voice; docs/managed.md, "Voice").
 
-    LOTUS_TTS=fish|elevenlabs|cartesia     unset: Pocket TTS only (the default)
+    LOTUS_TTS=fish|elevenlabs|cartesia     unset: Lotus ID on a hosted Lotus, Pocket TTS on a self-hosted Lotus
     LOTUS_TTS_VOICE=<voice id>             the provider's voice, else DEFAULT_VOICE below
     FISH_API_KEY / ELEVENLABS_API_KEY / CARTESIA_API_KEY   the provider's key; on a hosted Lotus, one of the host's
                                            shared keys (LOTUS_CLOUD_SHARED_KEYS), so workers never see it
 
 Each piece of a reply goes to the provider as it's handed to Voice.make, and its audio streams back as 16-bit PCM at
-Pocket's rate (24 kHz), cut into 80 ms chunks, so the board, the room page and a talk-over (Room.talked_over) work as
-they do with Pocket. Pocket stays loaded behind it and says the piece instead, and the rest of that reply (one voice a reply,
-never back and forth), when the provider fails, answers with nothing, or hasn't sent audio in time. One slow or failed reply is only
-that reply (Dec 6: one start over 0.6 s put a Lotus in another voice for a whole minute); TRIES in a row, or a refused
-key or no credit, and the provider is left alone for COOL_S. A stream that breaks off mid-piece has the whole piece said again by
-Pocket: an answer is owed (docs/managed.md), so a repeated half-sentence beats a lost one.
+24 kHz, cut into 80 ms chunks. On a self-hosted Lotus, Pocket stays loaded and says the whole piece and the rest of the
+reply if the provider fails, even after a piece begins. On a hosted Lotus nothing stands in: if a piece fails, even partway, the reply counts as unheard, and the
+owed answer is shown on the room page and tried again at a pause (docs/managed.md). After TRIES failures in a row, a
+refusal, or no credit, the provider is left alone for COOL_S.
 
 The provider is sent the words Lotus says, and nothing else (no audio of the room, no names of who's listening).
 
-On a hosted Lotus none of those are set: it speaks in one of Lotus's own voices (class Lotus, below), which the person picks in setting up
-or on their account page (voicepick.py), and listener.Voice makes the provider from that.
+With LOTUS_TTS unset, a paired hosted Lotus speaks in one of Lotus's own voices (class Lotus, below), which the person
+picks in setup or on their account page (voicepick.py).
 """
 import os, queue, threading, time
 
 import numpy as np
 
-FIRST_S = 1.2        # a piece's first audio later than this: Pocket says it. Cartesia's, from sjc, is about 0.1 s (docs/managed.md, "Slow starts")
+FIRST_S = 1.2        # time to give up waiting for a piece's first audio. Cartesia's, from sjc, is about 0.1 s (docs/managed.md, "Slow starts")
 COLD_S = 2.0         # the same for the first it ever says: a just-started machine's first request took 1.3 s
 KEEP_S = 60.0        # a connection quiet longer than this isn't used again. A hosted machine asleep 5 minutes woke to a dead one, and the
                      # request on it hung (Dec 6); a new one costs tens of ms
 TRIES = 3            # this many replies in a row slow or failed: left alone for COOL_S
-STALL_S = 2.0        # no audio for this long mid-piece: the stream is given up, and Pocket says the piece again
+STALL_S = 2.0        # no audio for this long mid-piece: give up on the stream
 FORGET_S = 600.0     # a failure this long ago no longer counts towards TRIES
-COOL_S = 60.0        # Pocket alone for this long, then it is tried again
+COOL_S = 60.0        # leave the provider alone for this long, then try it again
 CHUNK_S = 0.08       # what Voice.play writes at a time: a talk-over stops it within one chunk
 
 
@@ -150,9 +148,8 @@ def provider(name, env=None):
 
 
 class Hosted:
-    """A provider with the fallback rules: say() streams a piece's chunks to put() and answers True, or answers False
-    having put nothing (Pocket says it), and leaves the provider alone for COOL_S after TRIES failures in a row, or one that trying
-    again won't fix (NOW). `note` is told why it was left alone (Provider.why, or "slow"), or None when it worked, for the account page."""
+    """A provider with timeouts and cooldown. `note` is told why it was left alone (Provider.why, or "slow"), or None
+    when it worked, for the account page."""
     NOW = ("refused", "credit", "month", "off")
     def __init__(self, p, first_s=FIRST_S, cold_s=COLD_S, stall_s=STALL_S, cool_s=COOL_S, log=print, note=lambda why: None):
         self.p, self.first_s, self.cold_s, self.stall_s, self.cool_s, self.log, self.note = p, first_s, cold_s, stall_s, cool_s, log, note
@@ -167,7 +164,7 @@ class Hosted:
         now = time.time()
         self.missed, self.at = (self.missed if now - self.at < FORGET_S else 0) + 1, now
         off = why in self.NOW or self.missed >= TRIES
-        self.log(f"         (voice: {self.p.name} {words}; Pocket for {f'{self.cool_s:.0f} s' if off else 'this reply'})")
+        self.log(f"         (voice: {self.p.name} {words}; {f'left alone for {self.cool_s:.0f} s' if off else 'not for this reply'})")
         if off: self.until = now + self.cool_s; self.tell(why)
 
     def tell(self, why):
@@ -176,9 +173,8 @@ class Hosted:
 
     def say(self, text, sr, put, cut=lambda: False):
         """Streams the piece's chunks to put() as they arrive. True once it's all streamed, or cut off (`cut`: the reply
-        was talked over; looked at while waiting too, so a slow provider never holds the next reply back). False when Pocket
-        should say it: nothing was put if the provider failed before its first audio, else the piece broke off and Pocket says
-        all of it again."""
+        was talked over; looked at while waiting too, so a slow provider never holds the next reply back). False on failure,
+        possibly after some audio was put. Voice.make decides what to do with a failed piece."""
         got, stop = queue.Queue(), threading.Event()
         def pull():
             try:
@@ -202,5 +198,6 @@ class Hosted:
                 self.missed = 0; self.tell(None); return True
             if not n:
                 quiet = f"{t0 - self.used:.0f} s after it last spoke" if self.used else "its first"
-                self.log(f"         (voice: {self.p.name}, first audio in {(time.time() - t0) * 1000:.0f} ms, {quiet})"); self.used = time.time()
+                self.log(f"         (voice: {self.p.name}, first audio in {(time.time() - t0) * 1000:.0f} ms, {quiet})")
+                self.used = time.time()
             put(c); n, wait = n + 1, self.stall_s; end = time.monotonic() + wait

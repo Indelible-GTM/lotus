@@ -54,7 +54,7 @@ account's apps are listed after that, since ChatGPT's can take a minute. The pag
 stage (status: waiting, finishing, done, failed), which costs nothing to read.
 """
 import contextlib, datetime, json, os, pty, re, select, shlex, shutil, subprocess, sys, threading, time
-import about, claude_worker, codex_worker, home, invitecheck, keys, routines, screen, tool_catalog, tools, visits, voicepick, wizard
+import about, claude_worker, codex_worker, home, invitecheck, keys, plan_usage, routines, screen, tool_catalog, tools, visits, voicepick, wizard
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "machine"))
 import idle   # machine/idle.py: no worker, turn, mute or recent talk
 
@@ -154,6 +154,7 @@ class ClaudeLogin:
             self.stop()
         st = claude_worker.status()
         if not st["signed_in"]: raise RuntimeError("The sign-in didn't complete: start again")
+        plan_usage.save("claude", None)   # it may be another account: its own number comes with the next turn
         return st
 
 
@@ -187,6 +188,7 @@ class CodexLogin:
         if p is not self.p: return   # stopped, or a newer sign-in started: that one reports
         if p.returncode != 0: self.stage = "failed"; return
         self.stage = "finishing"
+        plan_usage.save("codex", None)   # it may be another account: its own number comes with the brain's next read
         switch("codex")
         self.stage = "done"
         list_apps("codex")
@@ -275,23 +277,26 @@ def allowed(how):
     return None if seen is None else sorted(a["name"] for a in seen.get("apps") or [])
 
 
-def list_apps(how, only_stale=False):
+def list_apps(how, only_stale=False, first=False):
     """The account's apps, for the workers' allowlist and the page. Claude's take ~7 s. ChatGPT's can take a minute or
-    more: a Codex brain that starts with none listed lists them itself (codex_brain.codex_home), so here they're listed
-    again only when an older list would otherwise stand. Workers read the list afresh for each task, but the brain's
+    more: a Codex brain that starts with none listed lists them itself (codex_brain.codex_home), so a first listing is
+    made here only when no process is making one (codex_worker.listing). Workers read the list afresh for each task, but the brain's
     allowed tools are fixed when it starts, so Lotus restarts when the list changed. One at a time (LISTING): a stale
     listing (always in the background, one per sign-in) waits for the other sign-in's. Skipped instead, ChatGPT's was
     never listed at a start on a Lotus with both (Dec 7: Claude's is always first)."""
+    if first and able() != using(): return   # never listed, and nobody signed in yet (a new hosted Lotus is set to claude)
     lock = LISTING   # the one it took is the one it gives back (a test swaps LISTING; a listing outlives its question)
     if not lock.acquire(timeout=-1 if only_stale else LISTING_WAIT_S): return
     try:
         if only_stale and not stale(how): return   # another listed it since
-        before = allowed(how)
+        before, first = allowed(how), False
         try:
             if how == "claude": claude_worker.configure()
             elif before is not None: codex_worker.configure(force=True)
+            elif not codex_worker.listing(): codex_worker.configure(); first = True   # never listed and nobody listing
         except Exception as ex: print(f"signin: couldn't list the {how} connectors: {type(ex).__name__}", flush=True); return
-        if before is not None and allowed(how) != before:
+        after = allowed(how)
+        if (before is not None and after != before) or (first and after):   # first: the brain started with none
             print(f"signin: the {how} apps changed; restarting Lotus so it can use them, once it's idle", flush=True)
             restart_when_idle()
     finally: lock.release()
@@ -314,14 +319,14 @@ def set_app(name, on):
 QUEUED = []   # listings started in the background and not finished yet (the page's "refreshing")
 
 
-def in_background(how, only_stale):
+def in_background(how, only_stale, first=False):
     """list_apps on its own thread: the page's question is answered from the last listing at once. A listing takes from
     seconds to over a minute (Dec 4, an account: 78 servers, listed twice; the page sat on "Checking" for 70 s)."""
     queued = QUEUED
     if how in queued: return   # one already on its way does it: coming back to the page twice lists once
     queued.append(how)
     def run():
-        try: list_apps(how, only_stale)
+        try: list_apps(how, only_stale, first)
         finally: queued.remove(how)
     threading.Thread(target=run, daemon=True).start()
 
@@ -329,6 +334,11 @@ def in_background(how, only_stale):
 def refreshing():
     """Whether a listing is under way or waiting: the page shows the last one meanwhile and asks again."""
     return bool(QUEUED) or LISTING.locked()
+
+
+def how_used():
+    """using() as a key of WORKER: whose apps Lotus's workers use (None: an API key, or nobody signed in yet)."""
+    return {"codex": "codex", "claude": "claude", "token": "claude"}.get(using())
 
 
 def list_stale():
@@ -375,8 +385,10 @@ def status():
     for t in threads: t.start()
     for t in threads: t.join()
     cx, cl = box.get("cx") or (False, ""), box.get("cl") or {"signed_in": False}
-    return {"claude": {"signed_in": cl["signed_in"], "email": cl.get("email"), "org": cl.get("org")},
-            "codex": {"signed_in": cx[0], "waiting": False, "stage": st}, "connectors": connectors(), "using": using()}
+    plan = plan_usage.load()   # how much of this week's plan is used, as the brain last heard it, or None
+    return {"claude": {"signed_in": cl["signed_in"], "email": cl.get("email"), "org": cl.get("org"), "plan": plan_usage.get("claude", plan)},
+            "codex": {"signed_in": cx[0], "waiting": False, "stage": st, "plan": plan_usage.get("codex", plan)},
+            "connectors": connectors(), "using": using()}
 
 
 def using():
@@ -471,11 +483,17 @@ def handle(job):
             return {"ok": True, "url": url, "code": code}
         if kind == "status": return {"ok": True, **status()}
         if kind == "tools":   # the account page's "Your tools": the last listing at once, a new one in the background
+            again, mine = job.get("again") == "1", how_used()
             if job.get("refresh") == "1":   # back from connecting one in ChatGPT or Claude
                 for how, w in WORKER.items():
                     if w.configured() is not None: in_background(how, False)
-            elif job.get("again") != "1": list_stale()   # the page asking again while it refreshes doesn't start more
-            return {"ok": True, "tools": tools.overview(using()), "refreshing": refreshing()}
+            elif not again: list_stale()   # the page asking again while it refreshes doesn't start more
+            # never listed and nobody listing (Dec 8: the page said ChatGPT had no apps): this visit starts the first
+            if not again and mine and WORKER[mine].configured() is None and not codex_worker.listing(): in_background(mine, False, first=True)
+            # asked before the apps are read, so a listing that ends in between is still "looking" and the page asks again; the
+            # brain's first ChatGPT listing is in another process, which refreshing() alone can't see
+            busy = refreshing() or (mine == "codex" and codex_worker.listing())
+            return {"ok": True, "tools": tools.overview(using()), "refreshing": busy}
         if kind == "tools-set":   # its switch: the person, signed in to their account page, on their own machine
             words = set_app(str(job.get("app") or "")[:120], str(job.get("on")) != "false")
             return {"ok": True, "message": words, "tools": tools.overview(using())}

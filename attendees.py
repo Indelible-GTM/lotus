@@ -95,7 +95,7 @@ def send(conversation, parts, team=False, own=None):
 
     team: these have lines their person wasn't there for, shared with the team they're in (Team.share_work). Lotus ID is asked that
     too before they go, and their Lotus says so in the file. own: {person id: the part they were there for}, which goes instead to
-    someone no longer in the team.
+    someone no longer in the team, or when the whole is too old or too long to go.
 
     Never raises, and waits for no machine: it checks the lines (about 5 ms for an hour of talk) and returns True when every part is
     on its way, False when one couldn't be (logged, the others go, and the one it was to replace isn't left waiting here)."""
@@ -110,7 +110,9 @@ def send(conversation, parts, team=False, own=None):
             except NOT_A_PART as e: bad.append(type(e).__name__)   # only its type, here and below: its message could quote the words
         late = [k for k, e in copies.items() if e and said_at(e) + KEEP_S <= now]
         fit = {k: e for k, e in copies.items() if k not in late and len(json.dumps(e)) <= MAX_COPY}
-        OUTBOX.put(fit, [(p, conversation) for p in parts if (p, conversation) not in fit], team, {k: wire(conversation, own[k[0]]) for k in fit if own and own.get(k[0])})
+        theirs = {k: wire(conversation, own[k[0]]) for k in copies if own and own.get(k[0])}
+        alone = {k: e for k, e in theirs.items() if e and k not in fit and said_at(e) + KEEP_S > now and len(json.dumps(e)) <= MAX_COPY}
+        OUTBOX.put({**fit, **alone}, [(p, conversation) for p in parts if (p, conversation) not in {**fit, **alone}], set(fit) if team else (), theirs)
     except Exception as e: log(f"not made, {type(e).__name__}"); return False
     if bad: log(f"{len(bad)} not made, {', '.join(sorted(set(bad)))}")
     if late: log(f"{len(late)} not sent, a day old")
@@ -215,16 +217,16 @@ class Outbox:
         self.new = threading.Condition()
         self.sender, self.made, self.noted = None, 0, None   # made: the last one's number; noted: what BACK holds, None before it's read
 
-    def put(self, copies, unfit=(), team=False, own={}):
+    def put(self, copies, unfit=(), team=(), own={}):
         """copies: {(person id, conversation): entries}, checked. Each takes the place of the one waiting, and its turn. The words
-        waiting for an `unfit` one go: it may have been to take something out of them."""
+        waiting for an `unfit` one go: it may have been to take something out of them. team: those with lines shared with a team (send)."""
         now, gone = time.time(), 0
         with self.new:
             self.read(now)
             for k in unfit: self.lose(k, now)
             for k, entries in copies.items():
                 was = self.held.get(k)
-                self.hold(k, entries, now, (was.back if was else 0) if entries else now + BACK_S, *((was.due, was.tries) if was else (now,)), team=team, own=own.get(k))
+                self.hold(k, entries, now, (was.back if was else 0) if entries else now + BACK_S, *((was.due, was.tries) if was else (now,)), team=k in team, own=own.get(k) if k in team else None)
             while sum(c.size for c in self.held.values()) > HELD_MAX: self.lose(next(k for k, c in self.held.items() if c.entries), now); gone += 1
             self.start()
         if gone: log(f"{gone} dropped, too much waiting")

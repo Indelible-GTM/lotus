@@ -740,7 +740,9 @@ def port_owner(port):
 def venv_check():
     """(ok, message) for the venv's packages."""
     if not os.path.exists(VENV_PY): return False, "no .venv: run ./install.sh"
-    mods = ["claude_agent_sdk", "onnxruntime", "sounddevice", "pocket_tts", "av", "aiohttp", "typesafe_sdk"] + (["mlx_whisper"] if APPLE else [])
+    mods = ["claude_agent_sdk", "onnxruntime", "sounddevice", "av", "aiohttp", "typesafe_sdk"]
+    if not keys.hosted(): mods.append("pocket_tts")
+    if APPLE: mods.append("mlx_whisper")
     r = subprocess.run([VENV_PY, "-c", "import sys, importlib, platform\nbad=[]\nfor m in sys.argv[1:]:\n try: importlib.import_module(m)\n"
                         " except Exception as e: bad.append(f'{m} ({type(e).__name__})')\nprint(platform.python_version()); print(', '.join(bad))", *mods],
                        capture_output=True, text=True, timeout=120)
@@ -826,7 +828,7 @@ def checks(a, opener=None):
         c("codex", bool(cli), f"Codex: {cli}" if cli else "Codex isn't installed", "Run ./install.sh again: it installs Codex.")
         signed, msg = codex_signed_in(home)
         c("signin", signed, f"ChatGPT: {msg}" if signed else "not signed in to ChatGPT",
-          f"Sign in with ChatGPT: open {setup} and press Sign in with ChatGPT (or run: CODEX_HOME={home} codex login).", person=True)
+          f"Sign in with ChatGPT: open {setup} and press Sign in with ChatGPT (or run: CODEX_HOME={home} {codex_worker.codex_bin() or 'codex'} login).", person=True)
         if not signed:
             c("connectors", None, "can't see your ChatGPT apps until you sign in", "Sign in with ChatGPT first (the step above).", person=True)
         else:

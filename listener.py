@@ -481,7 +481,6 @@ def brain_class():
 APPS = not PARTNER and BRAIN in ("codex", "claude")
 SETTLE_S = 15          # a finished day's session disconnects once it has been quiet this long with no workers left
 VOICE = voicepick.BY_ID[voicepick.DEFAULT]["pocket"]   # a Pocket TTS voice; picked in blind tests against Kokoro and Holler (2026-10-30)
-SAY_AS = team.SAY_AS  # names spelled for the voice only (it reads text, not phonemes); picked by ear
 GATE = 0.3            # Jev threshold for waking Lotus
 GATE_S = 1.5          # longest Lotus waits on Jev for a line before waking anyway (Room.score). Jev answers in ~75 ms, but with
                       # no cap of ours the SDK's 10 s timeout and 2 retries allow ~30 s; on Dec 5 a line's score was logged 16 s
@@ -542,6 +541,7 @@ CUT_QUIET_S = 5        # cut off as it began, and no words came of it this long 
 OWED_PAGE_S = 3600     # the room page shows it this long (its "until"); saying it isn't bound by this
 PROGRESS_S = (20, 75)  # a worker someone asked for, still running this long: "Still on it" (once each)
 DRAWN_S = 4            # how long the room page has to say an add card is on its screen (Session.add_person)
+PEOPLE_S = 10          # how often the room page is told who is here (Room.page_people)
 SCREEN_S = 2           # how often the person's screen (screen.py) and the saved keys' names are looked at (Room.watch_screen)
 SPEAKER = re.compile(r"^\d\d:\d\d:\d\d ([^:\[\n(]+?(?: \(guest(?: \d+)?\))?)\s*(?:\(was [^)\n]*\)\s*)?(?:\[[^\]\n]*\]\s*)?: ", re.M)   # a heard line's name
 
@@ -618,6 +618,9 @@ def still_owed(owed):
 
 EARLY_S = 1.5         # cut off this soon after starting, such a reply began in someone's breath: it waits and starts over, once
 BOT_TICK_S, BOT_GONE_S = 2, 10   # how often the calls its own bot is in are looked at; out of one this long, the room is back
+# The same words in the room and in a call its bot is in (Room.in_the_call). The call has a line about 0.7 s after it was said, and up to 2 s
+# more for its voice check (call.CHECK_S); the room's own ears take nearly 2 s, so the room rarely waits for more than another one.
+IN_CALL_S, IN_CALL_BACK_S, IN_CALL_SHARE = 3.0, 2, 0.7   # wait until this long after it was said; how long before it the call's words count (the clocks); the share of a longer line's words
 BETWEEN_S = 1.0       # between answers to two people, so they don't run into each other
 CUT_PAUSE_S = 1.0     # ...after a pause long enough that what was said over it is transcribed first (an utterance ends at 0.8 s)
 STUCK_S = 180         # a turn with nothing from Opus for this long is stuck (the longest whole turn in 7,002 was 101 s)
@@ -751,31 +754,35 @@ class Parts(queue.Queue):
     miss = None   # its board.Speaker, if it wasn't said: which may yet find it was heard (Owed.miss)
     there = None  # its number where it's owed, in the teammate's room it was said to (visits.Away.speak)
     cut = False   # it was cut off, or won't be played: its pieces not yet made are skipped (Voice.make), no other reply's
+    unheard = False   # its voice failed and nothing stands in (a hosted Lotus has no Pocket): Voice.play says it wasn't heard
     voice = None  # Voice.pick's for all of it: a change of voice is heard from the next reply, never mid-reply
     guest = ours = False   # guest: a visitor's own Lotus is speaking (visits.Visit). ours: it speaks in one of Lotus's own voices at home, so this
                   # room's may say it. Else the room's free voice does: a Lotus someone runs themselves, whose voice sends their words nowhere
 
 
 class Voice:
-    """Pocket TTS (Kyutai, 100M, CPU), kept loaded. It streams audio in 80 ms chunks, so Lotus is heard ~0.05 s after
-    a piece is handed over on the laptop (Kokoro took 0.3-0.8 s), and it sounded more natural in blind tests.
-    It runs on a plain CPU, so it never waits on Whisper for the GPU and can move to a small standalone device later."""
+    """Hosted Lotus uses a hosted voice. Self-hosted Lotus keeps Pocket TTS (Kyutai, 100M, CPU) loaded. Pocket streams
+    audio in 80 ms chunks, so Lotus is heard ~0.05 s after a piece is handed over on the laptop."""
     hosted = own = None   # tts.Hosted: LOTUS_TTS's; Lotus's own voice, through Lotus ID
     name, coming = VOICE, (None, None)   # the free voice loaded; one being loaded, and its future
     _model, _turn = None, threading.Lock()   # one Pocket for every Voice (each more was 300-500 MB that never came back), used one piece at a time
     def __init__(self, board=None):
-        import sounddevice as sd; from pocket_tts import TTSModel
+        import sounddevice as sd
         self.sd, self.board = sd, board   # board: board.Wifi, else the USB board
-        with Voice._turn:
-            if Voice._model is None:
-                m = TTSModel.load_model()
-                list(m.generate_audio_stream(m.get_state_for_audio_prompt(VOICE), "Ready."))   # warm it now, once, not on the first reply
-                Voice._model = m
-            self.model = Voice._model
-        self.sr, self.lost = self.model.sample_rate, set()
-        self.loader = concurrent.futures.ThreadPoolExecutor(1)   # a newly picked free voice (2-5 ms, 6 MB; only one is kept)
-        self.state = self.model.get_state_for_audio_prompt(VOICE)   # a named voice is only a file read: no turn needed
-        self.use(voicepick.chosen()[0]["pocket"])
+        self.model = self.state = self.loader = None
+        self.sr, self.lost = tts.Lotus.RATE, set()
+        if not keys.hosted():   # a hosted Lotus has no Pocket: two copies (Lotus's and a call's) froze a 2 GB machine (Dec 8)
+            from pocket_tts import TTSModel
+            with Voice._turn:
+                if Voice._model is None:
+                    m = TTSModel.load_model()
+                    list(m.generate_audio_stream(m.get_state_for_audio_prompt(VOICE), "Ready."))   # warm it now, once, not on the first reply
+                    Voice._model = m
+                self.model = Voice._model
+            self.sr = self.model.sample_rate
+            self.loader = concurrent.futures.ThreadPoolExecutor(1)   # a newly picked free voice (2-5 ms, 6 MB; only one is kept)
+            self.state = self.model.get_state_for_audio_prompt(VOICE)   # a named voice is only a file read: no turn needed
+            self.use(voicepick.chosen()[0]["pocket"])
         self.dev = next((i for i, d in enumerate(sd.query_devices()) if "reSpeaker" in d["name"] and d["max_output_channels"]), None)
         # LOTUS_SPEAKER (USB only), e.g. "Studio Display Speakers": Lotus is heard there, and the board still gets the
         # same audio so its echo canceller knows what to take out of the mics (unplug the board's own speaker)
@@ -786,19 +793,20 @@ class Voice:
         self.gen = 0                                           # call.py: bumped when a reply is cut off: pieces not yet made are skipped
         self.t_audio = None                                    # when the last reply's first audio played (timing log)
         self.t_first = None                                    # ...and this reply's, None until it has any (listen.py's last look)
-        # LOTUS_TTS: a hosted voice says each piece, Pocket (still loaded) whenever it fails or is slow (tts.py)
+        fallback = "Pocket only" if self.model else "no voice"
         try: p = tts.provider(os.environ.get("LOTUS_TTS"))
-        except Exception as e: p = None; print(f"         (LOTUS_TTS: couldn't set up the hosted voice: {type(e).__name__}: Pocket only)")
+        except Exception as e: p = None; print(f"         (LOTUS_TTS: couldn't set up the hosted voice: {type(e).__name__}: {fallback})")
         self.hosted = tts.Hosted(p) if p else None
         if os.environ.get("LOTUS_TTS") and not p:
-            print(f"         (LOTUS_TTS={os.environ['LOTUS_TTS']}: not a provider tts.py knows, or its key isn't set: Pocket only)")
+            print(f"         (LOTUS_TTS={os.environ['LOTUS_TTS']}: not a provider tts.py knows, or its key isn't set: {fallback})")
         try:
             if (h := self.pick(Parts())[1]): h.p.warm()   # its connection open before anyone is waiting on it
+            elif self.model is None: print("         (voice: none yet: Lotus can't speak until this machine is paired with Lotus ID, or LOTUS_TTS is set)")
         except Exception as e: print(f"         (voice: couldn't get the hosted voice ready ({type(e).__name__}))")
 
     def use(self, name):
         """The free voice `name`, from here on. A voice that isn't on this machine and won't come in a second (its file is
-        fetched once; a hosted machine has them all) leaves the one before speaking until it has."""
+        fetched once) leaves the one before speaking until it has."""
         if name == self.name or name in self.lost: return
         first = self.coming[0] != name
         if first: self.coming = (name, self.loader.submit(self.model.get_state_for_audio_prompt, name))
@@ -825,7 +833,10 @@ class Voice:
         """Starts a piece; its audio chunks arrive in the returned queue as they're made (None ends it). `parts`: the reply
         it's for (Parts.cut)."""
         chunks = queue.Queue()
-        for word, spoken in SAY_AS.items(): piece = re.sub(rf"\b{word}\b", spoken, piece)
+        say = team.say_as()   # names and words spelled for the voice only (it reads text, not phonemes)
+        if say:   # one pass, longest first ("SQL Server" before "SQL"), so no spelling is respelled
+            keys = "|".join(map(re.escape, sorted(say, key=len, reverse=True)))
+            piece = re.sub(rf"(?<!\w)(?:{keys})(?!\w)", lambda m: say[m[0]], piece)
         gen = self.gen
         parts = parts or Parts()
         cut = lambda: self.gen != gen or parts.cut
@@ -837,6 +848,10 @@ class Voice:
                 try: free, hosted = self.pick(parts)
                 except Exception as e: free, hosted = self.name, None; print(f"         (voice: couldn't read the choice ({type(e).__name__}): {self.name})")
                 if hosted and hosted.up() and hosted.say(piece, self.sr, chunks.put, cut): return
+                if self.model is None:   # nothing stands in: the rest of the reply isn't made, and it's owed (shown on the page, said at a pause)
+                    if not parts.unheard: print(f"         (voice: {hosted.p.name + ' not speaking' if hosted else 'none'}; no Pocket on a hosted Lotus: the reply wasn't heard)")
+                    parts.unheard = parts.cut = True
+                    return
                 parts.voice = (free, None)   # the rest of this reply is the free voice's too
                 if cut(): return
                 self.use(free)
@@ -878,8 +893,18 @@ class Voice:
                     if not getattr(out, "heard", True): return False
             # Cut off while its next piece was being made: that piece and the rest are skipped, so no chunk came to see `stop`
             # at. On Dec 3 (a phone) 10 of 15 replies cut off were recorded as said this way, most before any sound.
-            if first or self.stop.is_set(): return False
+            if first or self.stop.is_set() or parts.unheard: return False
         return getattr(out, "heard", True)   # a USB board's stream has no `heard`
+
+
+SENTENCE_END = re.compile(r"[.?!](?=\s|$)")
+
+
+def rest_of_sentence(text, start):
+    """How many characters the sentence has from `start` on: up to the next . ? or ! that ends it ("Dr." doesn't)."""
+    for m in SENTENCE_END.finditer(text, start):
+        if not ABBREV.search(text, start, m.end()): return len(text[start:m.end()].strip())
+    return len(text[start:].strip())
 
 
 def sentences(text, shortest=20, longest=200, first=2, clause=12):
@@ -887,12 +912,15 @@ def sentences(text, shortest=20, longest=200, first=2, clause=12):
     spoken as soon as it ends: a sentence of any length ("Sure.", "On it."), or a clause of at least `clause`
     characters ending at a comma, so a long opening sentence starts playing after its first clause. It used to need 20
     characters too, so "Will do." waited for the next sentence. Any piece past `longest` characters may also end at a
-    comma (Pocket TTS can skip words in a piece over ~50 tokens). "Dr." or "U.S." doesn't end a piece."""
+    comma (Pocket TTS can skip words in a piece over ~50 tokens). "Dr." or "U.S." doesn't end a piece. Nor does a comma
+    short of `longest` with less than `clause` characters after it in its sentence: "Still on it, Priya." made "Priya." a piece of its own, said
+    slowly after a gap (Dec 8). While the text streams in, such a comma waits until enough of the rest has come."""
     out, cur = [], ""
     for i, c in enumerate(text):
         cur += c
         ends = ".?!," if not out or len(cur) >= longest else ".?!"
         need = (clause if c == "," else first) if not out else shortest
+        if c == "," and len(cur) < longest and rest_of_sentence(text, i + 1) < clause: continue
         if c in ends and (i + 1 == len(text) or text[i + 1] == " ") and len(cur.strip()) >= need and not ABBREV.search(cur):
             out.append(cur.strip()); cur = ""
     return out + [cur.strip()] if cur.strip() else out
@@ -937,6 +965,7 @@ class Session:
     tried = 0.0                             # when the last background compaction began
     room_rule = None                        # room_rules() as the session's prompt has it (room_change)
     to = None                               # this turn is a teammate's room's (visits.Away): its words, mute and guests go there
+    away_named = 0.0                        # when that turn was handed over, if that room's voiceprints named its asking line as the owner (visits.Team.away_turn, guest.Stay.next)
     speech = ()                             # say calls being streamed (set per turn in __init__ and turn_over)
     task_room = None                        # job id: the teammate's room (visits.Away) it was asked in
 
@@ -1126,7 +1155,7 @@ class Session:
             return {"content": [{"type": "text", "text": text}]}
 
         @tool("name_speaker", "Give a guest voice a name: a line labelled \"Guest 2\" (a voice nobody's voiceprint knows, told "
-              "apart from the others in this conversation) is someone the conversation has now named: they said who they are, "
+              "apart from the others while they're here) is someone the conversation has now named: they said who they are, "
               "or a partner introduced them. Their next lines carry the name, and the saved transcript names their earlier "
               "lines too. Only when the conversation settles it; it doesn't end your turn.", {"type": "object",
               "required": ["label", "name"], "properties": {
@@ -1289,7 +1318,7 @@ class Session:
                "time_zone": {"type": "string", "description": "Their IANA time zone (\"America/New_York\"), only when the answer "
                              "asked for it, or they said they've moved."}}})
         async def save_routine(args):
-            if not await self.looked(): return {"content": [{"type": "text", "text": self.not_owner("teach me a routine")}]}
+            if not await self.looked(away=True): return {"content": [{"type": "text", "text": self.not_owner("teach me a routine")}]}
             return {"content": [{"type": "text", "text": self.save_routine(
                 args.get("name", ""), args.get("steps", ""), args.get("repeat"), args.get("day"), args.get("time"), args.get("time_zone"))}]}
 
@@ -1373,22 +1402,30 @@ class Session:
 
     n_teammate = 0
 
-    def owner_asked(self):
+    def owner_asked(self, away=False):
         """The newest line heard was this machine's own person, by voiceprint, in this conversation, within OWNER_S: not a
-        guest, an Unknown voice or a teammate (Room.last_line, set for every line heard)."""
+        guest, an Unknown voice or a teammate (Room.last_line, set for every line heard). In another person's room (self.to),
+        only where `away` allows it (save_routine): that room's voiceprints named the newest line of the turn going on as them
+        (away_named, stamped as it's handed over). Decided Dec 8 and 9: a teammate's room, and a room joined by code too,
+        whose machine can claim any voice."""
+        if self.to is not None: return away and time.time() - self.away_named < OWNER_S
         conv, who, t = getattr(self.speak, "last_line", (None, None, 0))
         me = owner_key()
         return bool(me and who) and who.casefold() == me.casefold() and conv == self.conv and time.time() - t < OWNER_S
 
-    async def looked(self):
+    async def looked(self, away=False):
         """owner_asked, once the long look at the newest line's voice is done, if one is still running. By that line only: the request
         was a guest's if the owner says something else during the wait."""
+        if self.to is not None: return self.owner_asked(away)
         if self.owner_asked() or not isinstance(self.speak, Room): return self.owner_asked()
         ln = self.speak.newest()
         await self.speak.voice_looked(ln)
         return self.speak.newest() is ln and self.owner_asked()
 
     def not_owner(self, what):
+        if self.to is not None:
+            return (f"Not done: only {owner()} can {what}, and the room you're in didn't name their voice on the line that asked. "
+                    f"Ask {owner()} to say it once more, or to ask you in their own room.")
         me = (wizard.device().get("person") or {}).get("id")
         if not any(p == me for _, p in people()):   # their voice isn't known here: saying it again can't help
             return (f"Not done: only {owner()} can {what}, and you can't tell their voice yet. Tell them in a sentence that "
@@ -1500,7 +1537,7 @@ class Session:
         than working it out."""
         name, steps = " ".join((name or "").replace("**", "").split())[:80].strip(), " ".join((steps or "").split())[:1200].strip()
         if not name: return "Not saved: it needs a name and its steps."
-        if not self.owner_asked(): return self.not_owner("teach me a routine")
+        if not self.owner_asked(away=True): return self.not_owner("teach me a routine")
         s, repeat, rule = routines.load(), str(repeat or "").strip().lower(), None
         found = next((r for r in routines.read(KB) if r[0].casefold() == name.casefold()), None)
         when = found and found[1]; before = routines.parse(when)   # the schedule is kept unless changed
@@ -1671,6 +1708,7 @@ class Session:
         """A turn ended (turn_over, or codex_brain's turn_done): if it was a teammate's room's, that room is told, and the
         next turn's words go to this machine's own room again."""
         if self.to: self.to.send({"t": "over", "n": self.to.covering}); self.to.covering, self.to = 0, None
+        self.away_named = 0.0
 
     def give_back(self, text):
         """Lines a turn was sent that never reached the model (it failed to start, or stuck): back to where they came
@@ -1678,7 +1716,7 @@ class Session:
         put back too, in case Lotus restarts before that."""
         if self.unread is not None: self.keep_places(self.unread)
         self.unread = None
-        if self.to: self.speak.team.queue.insert(0, (self.to, text, {"sent": True}, 0.0)); self.to = None
+        if self.to: self.speak.team.queue.insert(0, (self.to, text, {"sent": True, "named": self.away_named > 0}, 0.0)); self.to, self.away_named = None, 0.0
         else: self.speak.pending.insert(0, (None, text))
 
     def end_speech(self):
@@ -1894,7 +1932,7 @@ class Session:
                 self.job_card((self.asked or {}).get(m.task_id, (None, None))[1], st, s)
                 self.job_note(m.task_id, f"a worker finished ({st}): {s or desc}")
                 room = self.job_room(m.task_id)
-                if not self.ours: self.to = room   # the SDK hands the report to the model itself: said where it was asked
+                if not self.ours: self.to, self.away_named = room, 0.0   # the SDK hands the report to the model itself: said where it was asked; no voice asked for it
                 if not self.ours: self.answering, self.answering_about = (self.asked or {}).pop(m.task_id, (None, None))
 
     def turn_over(self, sid, times, total, usage, error=None):
@@ -2351,9 +2389,26 @@ class Routines:
             print(f"         (routines: Lotus ID didn't take the next wake ({status}); trying again in {RETRY_WAKE_S // 60} minutes)")
 
 
+def in_order(words, saids):
+    """The share of a line's words that are in one of `saids` (each a list of words) in the same order, close together: an echo is a stretch
+    of what Lotus said, with a word misheard; someone answering uses the same words, but not so."""
+    best, n = 0, len(words) + 2
+    for said in saids:
+        for i in range(max(1, len(said) - n + 1)):
+            run = [0] * (n + 1)   # the longest common subsequence of the line and this stretch
+            for w in words:
+                prev = 0
+                for j, x in enumerate(said[i:i + n], 1): prev, run[j] = run[j], prev + 1 if w == x else max(run[j], run[j - 1])
+            best = max(best, *run)
+    return best / len(words) if words else 0.0
+
+
 class Room:
     """Live glue, called from listen.py's thread: line() for each named line, end() when a conversation is over.
     Runs its own event loop in a background thread so transcription never waits on Claude."""
+    handed = None                     # set once the newest line is with on_line (hear): the next waits for it
+    unheard_yet, waiting_call = False, 0   # transcribing
+    bot_near = frozenset()            # the calls its own bot is in that Lotus was told are being taken near it (hear)
     bot_on, bot_told, bot_gone = None, frozenset(), 0.0   # the call its own bot is in that the room is quiet for (its intent); those Lotus was told of; since when that bot is out
     owed, owing = (), None            # answers owed to someone, not yet heard (Owed, owe); the task saying them (pay)
     gate_at = 0.0                     # when the model last spoke: the gate wakes Lotus for every line the minute after
@@ -2372,6 +2427,8 @@ class Room:
     woken_at = 0.0                    # when someone last brought it back from "off the record" (mute_for)
     spans = ()                        # [from, until] of the last few times Lotus spoke, until None while it does (speak)
     how_at = 0.0                      # when a guest was last told how to go off the record (tell_how)
+    others_at = 0.0                   # when a voice that isn't its own person's was last heard, or might have been unheard (visits.Team.here)
+    people_at, people_paged = 0.0, None   # page_people: when it last looked, and what the page has
     team = None                       # visits.Team: teammates' own Lotus in this room, and this one in theirs (a paired machine)
     seen = ()                         # lines another Lotus already answered: this machine's own Lotus reads them next turn
     logs = os.path.join(HERE, "logs")
@@ -2532,11 +2589,74 @@ class Room:
         line before on_line gets to this one."""
         if ln.get("off_record"): self.off_until = time.time() + OFF_S
         if look: self.looking.add(ln["n"])
-        asyncio.run_coroutine_threadsafe(self.on_line(ln, self.heard_t.get("end")), self.loop)
-        # after on_line, which has the line everywhere it goes before its first wait. It starts one step of the loop after it's handed over, so these take two
-        then = lambda *a: self.loop.call_soon_threadsafe(self.loop.call_soon, *a)
+        asyncio.run_coroutine_threadsafe(self.hear(ln, self.heard_t.get("end"), look, took), self.loop)
+
+    async def hear(self, ln, end=None, look=None, took=None):
+        """A line on the room's loop: on_line's, unless it was said in the call its bot is in. In the order they were said, whichever waits for
+        the call: "Lotus, is it raining?" after the "off the record" that followed it would end that."""
+        before, self.handed, muted = self.handed, (handed := asyncio.Event()), self.mute_level() or ln.get("off_record")
+        try:
+            self.waiting_call += 1
+            try:
+                try: theirs = await self.in_the_call(ln, end)
+                except Exception as e: theirs = None; print(f"         (the call's words couldn't be compared: {type(e).__name__})")   # the room's, in its turn
+                if before: await before.wait()
+            finally: self.waiting_call -= 1
+            handed.set()   # the next goes on at a later step of the loop: on_line has this one by then
+            await self.hand_over(ln, end, look, took, theirs, late=not muted and bool(self.mute))
+        finally: handed.set()
+
+    @property
+    def transcribing(self):
+        """Something was said that Lotus doesn't have yet, so it doesn't speak: an ended utterance's lines aren't in (listen.py sets it), or one waits (hear)."""
+        return self.unheard_yet or self.waiting_call > 0
+
+    @transcribing.setter
+    def transcribing(self, on): self.unheard_yet = on
+
+    async def hand_over(self, ln, end, look, took, theirs, late=False):
+        """hear's line, to on_line, or left to the call it was heard in too (`theirs`)."""
+        then = self.loop.call_soon_threadsafe   # a later step of the loop: by then on_line has the line everywhere it goes before its first wait
         if look: look.add_done_callback(lambda f: then(self.voice_settled, ln["n"], f))
         elif took is not None: then(self.took, ln, took)
+        if late: self.dropped += 1; return   # muted while it waited: said before that, so its name doesn't end it (set_mute drops what's pending too)
+        if not theirs: return await self.on_line(ln, end)
+        self.dropped += 1
+        if theirs in self.bot_near: return
+        self.bot_near = self.bot_near | {theirs}
+        import call
+        title = (call.live_calls().get(theirs) or {}).get("title") or "Call"
+        self.pending.append((None, f"[automated] What was just said here was heard in the call {json.dumps(title)} too, so whoever is on it is taking it "
+                                   f"near you. The you in the call has it and answers there, so it isn't passed on to you here. Event {theirs}."))
+        self.wake = True
+        await self.flush()
+
+    async def in_the_call(self, ln, end=None):
+        """The call its own bot is in (its intent) where these same words were heard too, else None: whoever is on it is taking
+        it near this device, and the call's Lotus has the request. Dec 8: its bot got into a call from a pasted link, the room had been
+        silent, so Lotus had nothing to judge by (tick_bot) and didn't go quiet, and "what time is it" was answered
+        here and there. A request to go off the record never waits, and ends the wait of those before it."""
+        import call
+        if ln.get("off_record") or self.mute_level() or self.bot_call() or not call.live_calls(): return None   # muted: on_line's, where its name ends that
+        if mutes.on_privacy(ln["text"]): return None   # about being recorded, in words code doesn't know: the room records too, so its Lotus has it as well
+        end = min(end or time.time(), time.time())
+        # from when this line began: its utterance (`end`) can go on for 25 s after it
+        since = max(end - 30, min(datetime.datetime.fromisoformat(ln["t"]).timestamp(), end - (ln.get("dur") or 0))) - IN_CALL_BACK_S
+        every = telemetry.words(ln["text"]); words = [w for w in every if not NAMED.fullmatch(w)][:40]   # (in_order is slow)
+        if len(every) < 3 and len(words) == len(every): return None   # "yeah" in both shows nothing
+        def same(said):
+            if len(words) < 3:   # "Lotus?" isn't the call's "Lotus, sum that up", but "Lotus, stop" is its "Lotus." and "Stop."
+                return any(telemetry.words(" ".join(said[i:j])) == every for i in range(len(said)) for j in range(i + 1, min(i + 3, len(said)) + 1))
+            return in_order(words, [telemetry.words(" ".join(said)[-SAID_MAX:])]) >= (IN_CALL_SHARE if len(words) > 4 else 1)   # "what's the time", "what's the weather"
+        seen = {}
+        while live := call.live_calls():
+            for k in live:
+                said = call.said_lately(k, since)
+                if said == seen.get(k): continue
+                seen[k] = said
+                if same(said): return k
+            if time.time() >= end + IN_CALL_S or self.mute_level(): return None
+            await asyncio.sleep(0.1)
 
     def took(self, ln, ms):
         if c := self.watch and self.watch.levels(ln["conv"]): c.looked(voicelevels.level(ln), voicelevels.level(ln), ms)
@@ -2547,7 +2667,10 @@ class Room:
         self.heard_t, self.gate_ms = t, None
 
     def end(self):
-        asyncio.run_coroutine_threadsafe(self.on_end(), self.loop)
+        async def after():
+            if self.handed: await self.handed.wait()   # its last line may wait for the call (hear)
+            await self.on_end()
+        asyncio.run_coroutine_threadsafe(after(), self.loop)
 
     async def open_day(self):
         """Today's session: resumed if today has one (after a restart or a crash), else new. Yesterday's finishes in
@@ -2648,7 +2771,9 @@ class Room:
         self.renamed()
         if self.team and ln.get("guest"): self.team.new_voice(ln)   # someone new here: maybe offer the room's code
         if not maybe: notice.hear(self, ln)         # someone new is told that Lotus is listening
-        if self.team: ln["own"] = self.team.own(ln, self.solo(ln))   # its person's line?
+        if self.team:
+            ln["own"] = self.team.own(ln, self.solo(ln))   # its person's line?
+            if not ln["own"]: self.others_at = time.time()   # here, as the line may never reach the notebook
         if (note := self.tv(ln)) and (ln.get("own") or not self.team):
             self.pending.append((None, note)); self.wake = True
         team = self.team and (self.team.in_team(ln["conv"]) or self.team.aways)   # whose Lotus, from which room?
@@ -2915,9 +3040,9 @@ class Room:
         return f"Muted ({m['level']}) until {m['until'][11:16]}, or until someone says your name."
 
     def name_speaker(self, label, name, visitor=False):
-        """The name_speaker tool: a guest voice of this conversation (speaker.Guests) gets a name; its next lines carry
-        it and, at wrap-up, store.py names its earlier lines too (the event logged here). Their voice isn't
-        kept after the conversation. Returns what Lotus is told. `visitor`: another person's Lotus, which isn't told who this
+        """The name_speaker tool: a guest voice of this visit (speaker.Guests) gets a name; its next lines carry
+        it and, at wrap-up, store.py names this conversation's earlier lines too (the event logged here). Their voice isn't
+        kept after the visit. Returns what Lotus is told. `visitor`: another person's Lotus, which isn't told who this
         machine knows."""
         if not self.guests: return "Not done: this machine has no voiceprints, so there are no guest voices to name."
         if len(some := speaker.called(name, enrolled())[1]) > 1:
@@ -2928,7 +3053,7 @@ class Room:
             if self.session: self.session.event("name_speaker", **r)
             print(f"         ({r['label']} is {r['name']} from now on)")
         if r.get("error"): return r["error"]
-        return (f"{r['label']} is {r['name']} from now on in this conversation, and in its saved transcript. Only if they ask to be "
+        return (f"{r['label']} is {r['name']} from now on while they're here, and in this conversation's saved transcript. Only if they ask to be "
                 f"recognised another time: {speaker.how_to_be_known()}")
 
     @property
@@ -2978,7 +3103,7 @@ class Room:
         ask, ended = mutes.off_record(ln["text"], called, self.told_how()), ended or time.time()
         if not ask or not self.counts(ln) or self.bot_call(): return None
         as_it_spoke = any(a <= ended <= (b or ended) + TAIL_S for a, b in self.spans)
-        mine = as_it_spoke and not voice_key(ln) and self.echo_share(ln)[1] == 1 and self.in_order(ln) > 0.75   # "Lotus, off the record" is 3 of 4 in notice.WORDS' order
+        mine = as_it_spoke and not voice_key(ln) and self.echo_share(ln)[1] == 1 and in_order(telemetry.words(ln["text"]), self.said_lately()) > 0.75   # "Lotus, off the record" is 3 of 4 in notice.WORDS' order
         return None if mine and (not alone or self.echo({**ln, "over": ln.get("over") and "began"})) else ask   # (one that stopped Lotus too: echo's rule for those takes these three words for its own)
 
     def told_how(self):
@@ -3121,7 +3246,7 @@ class Room:
         seen = {"ids": {c["id"] for c in screen.cards()}, "names": keys.names()}
         while True:
             told = False
-            try: told = self.look_screen(seen)
+            try: told = self.look_screen(seen); self.page_people()
             except Exception as e: print(f"         (screen watch error, carrying on: {type(e).__name__}: {str(e)[:160]})")
             if told: await self.flush()   # only for a note of its own: flush may stop a turn that's still thinking
             await asyncio.sleep(SCREEN_S)
@@ -3136,6 +3261,15 @@ class Room:
         cards = self.shown_cards()
         if cards != self.paged: self.page({"type": "screen", "cards": cards}); self.paged = cards
         return cards
+
+    def page_people(self):
+        """Who is here (visits.Team.here) to the room page, every PEOPLE_S, if the people changed or were heard in another minute."""
+        now = time.time()
+        if not self.team or now - self.people_at < PEOPLE_S: return
+        if self.mute_level() or self.bot_call(): self.others_at = now   # what's said meanwhile never gets here: it can't say they're alone
+        self.people_at, here = now, self.team.here(now)
+        key = [(p["name"], p["code"], p["at"] // 60) for p in here["people"]], here["alone"]
+        if key != self.people_paged: self.page({"type": "people", **here}); self.people_paged = key
 
     def look_screen(self, seen):
         """One pass of watch_screen: True when it has a note for Lotus. The cards go to the room page as one "screen" note
@@ -3229,6 +3363,7 @@ class Room:
         room was quiet for: the room is back, and Lotus is told what it held."""
         import call
         live, now = call.live_calls(), time.time()
+        self.bot_near = self.bot_near.intersection(live)   # back in it: told again
         self.out_of_calendar_call(live, now)   # first: quiet again for one it's back in needs no second note
         for k, e in live.items():
             if k in self.bot_told: continue
@@ -3343,6 +3478,7 @@ class Room:
         """Lotus's quiet_for_call tool: the room is on this call (or, undone, it isn't after all). Quiet with Fireflies
         already in it: the recording pause starts now. Undone: a pause for it is lifted."""
         import call
+        if not quiet: self.bot_near = frozenset()   # they may be back (a calendar's call has another key than its bot's)
         if not (c := self.calls.calls.get(key)) and (key == self.bot_on or key in call.live_calls()):
             if quiet or key == self.bot_on: self.bot_on, self.bot_gone = key if quiet else None, 0.0   # (not quiet for one: still quiet for another)
             print(f"         (the call its bot is in: {'quiet for it' if quiet else 'not quiet for it'}: {reason})")
@@ -3740,7 +3876,7 @@ class Room:
         if not n: return False
         over, own, whole = ln.get("over"), self.ownvoice(), n >= AEC_WORDS and share >= AEC_SHARE
         if over == "stopped":
-            if share >= CUT_SHARE and len(set(telemetry.words(ln["text"]))) >= CUT_WORDS and self.in_order(ln) >= CUT_SHARE: return True   # share first: in_order is slower, never more
+            if share >= CUT_SHARE and len(set(telemetry.words(ln["text"]))) >= CUT_WORDS and in_order(telemetry.words(ln["text"]), self.said_lately()) >= CUT_SHARE: return True   # share first: in_order is slower, never more
             if own: return whole   # else someone stopped it, however few their words ("No."), and however leaky the page
         if self.trusts_canceller() and not (over and own and own.leaky): return whole
         return share >= 0.7
@@ -3753,20 +3889,6 @@ class Room:
         """(words in the line, the share of them Lotus said in the last 30 s): echo's measure, also telemetry's self_echo."""
         words, mine = telemetry.words(ln["text"]), {w for said in self.said_lately() for w in said}
         return len(words), sum(w in mine for w in words) / len(words) if words else 0.0
-
-    def in_order(self, ln):
-        """The share of the line's words that are Lotus's from the last 30 s in the order it said them, close together: an echo is a stretch
-        of what it said, with a word misheard; someone answering uses the same words, but not so."""
-        words, best = telemetry.words(ln["text"]), 0
-        n = len(words) + 2
-        for said in self.said_lately():
-            for i in range(max(1, len(said) - n + 1)):
-                run = [0] * (n + 1)   # the longest common subsequence of the line and this stretch
-                for w in words:
-                    prev = 0
-                    for j, x in enumerate(said[i:i + n], 1): prev, run[j] = run[j], prev + 1 if w == x else max(run[j], run[j - 1])
-                best = max(best, *run)
-        return best / len(words)
 
     def trusts_canceller(self):
         """The room is heard through a page whose browser says it cancels Lotus's echo ("aec:1", board.Wifi.canceller). Never a board."""

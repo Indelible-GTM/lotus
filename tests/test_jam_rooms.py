@@ -98,6 +98,42 @@ class Jam(unittest.TestCase):
                 await s.close(); await runner.cleanup(); await hr.cleanup()
         asyncio.run(go())
 
+    def test_the_page_is_told_who_is_here(self):
+        async def f(rooms, say, played, sent, env):
+            ana = rooms["Ana"]; team, now = ana.team, time.time
+            who = lambda at=0: (lambda h: ([(p["name"], p["code"]) for p in h["people"]], h["alone"]))(team.here(now() + at))
+            self.assertEqual(who(), ([], False))                                  # nobody has spoken: it can't say Ana is alone
+            await say("Ana", "Ana", "Right, the deck."); self.assertEqual(who(), ([], True))
+            await say("Ana", None, "Hello there.", guest="g1"); self.assertEqual(who(), ([], False))      # a voice it doesn't know
+            await say("Ana", "Ben", "Morning."); self.assertEqual(who(), ([("Ben", False)], False))
+            self.assertEqual(who(301), ([], False))                               # not heard for five minutes
+            notes = []; ana.page = notes.append; ana.page_people(); ana.page_people()
+            self.assertEqual([(n["type"], [p["name"] for p in n["people"]]) for n in notes], [("people", ["Ben"])])      # once, until it changes
+            await say("Ana", "Ben", "I'm heading out. Bye!"); self.assertEqual(who(), ([], False))
+            ph = await env["phone_join"](); await until(lambda: "dee" in team.guests)
+            self.assertEqual(who(3600), ([("Dee", True)], False)); self.assertLess(abs(team.here(now())["people"][0]["at"] - now()), 30)
+            await ph.send_str(json.dumps({"type": "leave"})); await until(lambda: "dee" not in team.guests); self.assertEqual(who(), ([], False))
+        self.run_rooms(f)
+
+    def test_the_page_never_says_just_you_when_someone_else_may_be_there(self):
+        async def f(rooms, say, played, sent, env):
+            ana = rooms["Ana"]; team, now = ana.team, time.time
+            alone = lambda at=0: team.here(now() + at)["alone"]
+            await say("Ana", "Ana", "Right, the deck."); self.assertTrue(alone())
+            with mock.patch.object(team, "voices_here", lambda: ["ben"]): self.assertFalse(alone())      # no voiceprint of Ana's: any voice would be hers
+            ln = {"t": time.strftime("%Y-%m-%dT%H:%M:%S"), "who": None, "pid": None, "text": "Is this the place?", "conv": "c2", "top": 0.1, "guest": "Guest 1"}
+            await ana.on_line(ln); self.assertTrue(ana.waiting); self.assertFalse(alone())                # strangers, in a conversation Lotus isn't in
+            ana.others_at = 0.0; self.assertTrue(alone())
+            ana.page = lambda m: None
+            with mock.patch.object(ana, "mute_level", lambda: "recording"): ana.page_people()
+            self.assertFalse(alone())                                                                     # off the record it hears nobody
+            ana.others_at = 0.0
+            team.jam_in({"person": "ben", "name": "Ben", "teammates": True}); h = team.here(now())        # a teammate, in with the code, who said nothing
+            self.assertEqual(([(p["name"], p["code"]) for p in h["people"]], h["alone"]), ([("Ben", True)], False))
+            await say("Ana", "Ben", "Morning."); ana.conv = None      # the conversation is over, and then Ben's phone leaves
+            team.jam_out({"person": "ben"}); self.assertEqual(team.here(now() + 1)["people"], [])
+        self.run_rooms(f)
+
     # 1. A guest with a teammate's (or the host's) name takes their requests --------------------------------------------
 
     def test_guest_named_like_a_teammate_gets_the_teammates_requests(self):

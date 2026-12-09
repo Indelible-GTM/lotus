@@ -256,7 +256,7 @@ class Written(Owner):
         lis = object.__new__(listen.Listener); lis.room, lis.n, lis.last_end, lis.conv, lis.said = ana, 0, None, None, collections.deque(maxlen=6)
         async def say(mins, who, text, guest=None):
             lis.t0, lis.t_heard, ana.voice_at, ana.gate_at = datetime.datetime.fromtimestamp(time.time() - 4 * 3600 + mins * 60), time.time(), time.time() - 1, 0.0
-            lis.guests = mock.Mock(assign=lambda *a: guest, was=None, would=None)
+            lis.guests = mock.Mock(assign=lambda *a, **k: guest, was=None, would=None, candidate=False, from_lines=(), new=None)
             ana.stamp({"end": time.time()}); before = len(asyncio.all_tasks())
             lis.line(0, {"id": {"top": 0.6, "emb": {"x": 1}, "pid": who and who.lower()}, "who": who, "text": text, "start": 0, "end": 16000}); await asyncio.sleep(0.1)
         async def over(): lis.last_end = None; await ana.on_end()

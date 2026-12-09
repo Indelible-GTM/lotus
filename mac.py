@@ -51,12 +51,25 @@ class Gate:
         return x
 
 
+def device(sd, kind, sleep=time.sleep, waits=(5, 60)):
+    """The default input or output's name, waiting for one rather than exiting: a Mac mini has no microphone of its own,
+    and launchd would restart Lotus every ~10 s. Each look rescans (PortAudio lists the devices once, at start-up)."""
+    wait = waits[0]
+    while True:
+        try: return sd.query_devices(kind=kind)["name"]
+        except Exception: pass   # sounddevice.PortAudioError: no default device
+        if wait == waits[0]:
+            print(f"this Mac has no {'microphone' if kind == 'input' else 'speaker'}: plug one in (or LOTUS_BOARD=usb for a board). "
+                  "Waiting for it.", flush=True)
+        sleep(wait); wait = min(wait * 2, waits[1])
+        sd._terminate(); sd._initialize()
+
+
 class Mac:
     """The default mic in, a Gate on it unless headphones are on, and a check that macOS lets us hear anything."""
     def __init__(self, sd, sr):
         self.sd, self.sr = sd, sr
-        self.mic_name = sd.query_devices(kind="input")["name"]
-        self.out_name = sd.query_devices(kind="output")["name"]
+        self.mic_name, self.out_name = device(sd, "input"), device(sd, "output")
         self.duplex = headphones(self.out_name)
         self.gate = None if self.duplex else Gate()
         self.room, self.samples, self.loud, self.warned = None, 0, False, False

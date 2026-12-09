@@ -87,6 +87,13 @@ class Home(unittest.TestCase):
         self.assertEqual([l["text"] for l in self.talk("20261208-110000-from-1a2b3c4d")["lines"]], ["Hello"])
         self.assertIsNone(self.talk("20261208-120000-from-1a2b3c4d"))
 
+    def test_a_teams_copy_says_so_and_whose_it_is(self):
+        import attendees
+        t = datetime.datetime(2026, 12, 8, 11).astimezone()
+        for team in (True, False):
+            self.copy(attendees.transcript("20261208-110000-from-1a2b3c4d", "Dev", [(t, "Dev", "Hello")], 5, team))
+            for got in (self.view()["talks"][0], self.talk("20261208-110000-from-1a2b3c4d")): self.assertEqual((got["from"], got["team"]), ("Dev", team))
+
     def test_an_id_is_never_a_path(self):
         self.keep("20261201-100000", "Last week", ["Maya"], 60)
         for x in ("../../lotus.env", "/etc/passwd", "20261201-100000", "2026-12/20261208-093000.md"): self.assertIsNone(self.talk(x))

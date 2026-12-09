@@ -11,7 +11,7 @@ from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
-import listener, routines, signin, wizard
+import listener, routines, signin, visits, wizard
 try:   # hosted Lotus (cloud/, lotusid/) is private: the public copy runs everything but WakeAt
     from cloud import people
     from lotusid import app as lapp
@@ -256,6 +256,41 @@ class Save(unittest.TestCase):
         out = self.session("Theo").save_routine("wrap", "Post the update.", "weekly", "Friday", "17:00", "America/New_York")
         self.assertTrue(out.startswith("Not done: only Maya can"))
         self.assertEqual((routines.read(self.kb), routines.load()), ([], {}))
+
+    def test_in_a_teammates_room_that_rooms_voiceprints_say_who_asked(self):
+        """Her Lotus answering her in Theo's room (Session.to): his room's word that its voiceprints knew her on the line of the
+        turn going on (away_named), as a job there is started on. Her own room's newest line, Theo's here, doesn't count either way."""
+        def there(away_named):
+            s = self.session("Theo"); s.to, s.away_named = types.SimpleNamespace(), away_named; return s
+        for away_named in (0.0, time.time() - listener.OWNER_S - 1):
+            out = there(away_named).save_routine("manifesto", "Remind Maya to check the manifesto.", "once", None, "in 10 minutes", "America/Los_Angeles")
+            self.assertIn("the room you're in didn't name their voice", out); self.assertEqual(routines.read(self.kb), [])
+        out = there(time.time() - 2).save_routine("manifesto", "Remind Maya to check the manifesto.", "once", None, "in 10 minutes", "America/Los_Angeles")
+        self.assertIn("Next run", out); self.assertEqual(routines.read(self.kb)[0][0], "manifesto")
+        self.assertTrue(asyncio.run(there(time.time() - 2).looked(away=True))); self.assertFalse(asyncio.run(there(0.0).looked(away=True)))
+        s = there(time.time() - 2)   # only save_routine takes that room's word: the other owner-only tools stay home-only
+        self.assertFalse(s.owner_asked()); self.assertFalse(asyncio.run(s.looked()))
+        with mock.patch.object(listener.tools, "switch") as sw:
+            self.assertTrue(s.connect_app("Notion").startswith("Not done: only Maya can")); sw.assert_not_called()
+
+    def test_the_turn_handed_over_says_whose_it_was_not_the_one_after_it(self):
+        """visits.Team.away_turn stamps away_named from the newest turn it hands over, when it hands it over: a named turn
+        that came later can't vouch for an unnamed one, and a job's report vouches for nothing."""
+        team = visits.Team.__new__(visits.Team); team.flight, team.out = set(), {}
+        a = visits.Away(types.SimpleNamespace(name="Maya", given={}, out={}, flight=set(), keep_out=lambda: None,
+                                              room=types.SimpleNamespace(pending=[])), "p-maya", "Theo")
+        sent = []
+        sess = types.SimpleNamespace(idle_turn=True, to=None, away_named=123.0)
+        async def send(text): sent.append((text, sess.away_named))
+        sess.send = send
+        for queue, named in (([(a, "Maya: remind me", {"named": True}, 0.0)], True),
+                             ([(a, "Guest: remind me", {"named": False}, 0.0)], False),
+                             ([(a, "Guest: remind me", {"named": False}, 0.0), (a, "Maya: yes", {"named": True}, 0.0)], True),
+                             ([(a, "Maya: remind me", {"named": True}, 0.0), (a, "Guest: no, me", {"named": False}, 0.0)], False),
+                             ([(a, "[automated] report", None, 0.0)], False)):
+            team.queue, sess.away_named = list(queue), 123.0
+            self.assertTrue(asyncio.run(team.away_turn(sess)))
+            self.assertIs(sess.to, a); self.assertEqual(sent[-1][1] > time.time() - 5, named, queue)
 
     def test_a_hosted_machine_asks_for_their_zone_then_reads_back_the_next_run(self):
         with mock.patch.dict(os.environ, {"FLY_APP_NAME": "lotus-p-x"}):

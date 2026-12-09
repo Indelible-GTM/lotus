@@ -5,7 +5,8 @@ transcript rows. No network, no voice, no Opus: the voice and the session are st
     .venv/bin/python -m unittest discover -s tests
 """
 import _env  # noqa: F401  (first: the made-up team in tests/team.json)
-import asyncio, base64, tempfile, contextlib, datetime, json, os, re, sys, threading, time, unittest
+import asyncio, base64, tempfile, contextlib, datetime, json, os, re, shutil, subprocess, sys, threading, time, unittest
+from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -666,6 +667,16 @@ class Lane(unittest.IsolatedAsyncioTestCase):
         self.assertIn("your voice isn't connected", self.c.speech_notes()[0])
         self.assertEqual(self.events("say")[-1]["why"], "not played")
 
+    async def test_a_reply_its_hosted_voice_failed_on_isnt_sent_to_slack(self):
+        """A hosted Lotus has no Pocket: a reply its voice fails on (listener.Parts.unheard) is "voice", not "mute"."""
+        def play(parts): parts.unheard = True; return False
+        self.c.mouth.play = play
+        r = self.reply("The deck is ready.", who="Maya"); self.c.say_reply(r)
+        self.assertEqual(await asyncio.wait_for(r.task, 3), "voice")
+        note = self.c.speech_notes()[0]   # (told once: a second look is empty)
+        self.assertIn("voice service failed", note); self.assertNotIn("Slack", note)
+        self.assertEqual(self.events("say")[-1]["why"], "voice failed")
+
     async def test_a_reply_with_no_page_to_play_it_says_so_in_the_log(self):
         self.c.pages["camera"].clear()
         r = self.reply("The deck is ready.", who="Maya"); self.c.say_reply(r)
@@ -903,17 +914,140 @@ class Lane(unittest.IsolatedAsyncioTestCase):
 
 class Page(unittest.IsolatedAsyncioTestCase):
     """What Lotus shows may hold words anyone typed: run as script in the bot's page, they could send call.py lines as the owner's."""
+    words = {
+        "joining": "Joining", "listening": "Listening", "thinking": "Thinking", "speaking": "Speaking",
+        "working": "Working on it", "waiting": "Waiting to speak", "off": "Off the record",
+    }
+
     def test_the_page_runs_its_own_script_and_no_other(self):
-        import base64, hashlib
-        with open(os.path.join(call.HERE, "call_page.html")) as f: src = f.read()
+        import hashlib
+        src = (Path(call.HERE) / "call_page.html").read_text(encoding="utf-8")
         for html in (src, call.PAGE):
             script = html[html.rindex("<script>") + 8:html.rindex("</script>")]
             policy = re.search(r'Content-Security-Policy" content="([^"]+)"', html)
             self.assertLess(policy.end(), html.index("<script"))
             rules = dict(r.strip().split(" ", 1) for r in policy[1].split(";"))
-            self.assertEqual(rules["script-src"].split()[0], f"'sha256-{base64.b64encode(hashlib.sha256(script.encode()).digest()).decode()}'")
-            self.assertEqual((rules["default-src"], "unsafe" in rules["script-src"]), ("'none'", False))
+            digest = base64.b64encode(hashlib.sha256(script.encode()).digest()).decode()
+            self.assertEqual(rules["script-src"].split(), [
+                f"'sha256-{digest}'", "https://cdnjs.cloudflare.com/ajax/libs/marked/12.0.2/marked.min.js",
+            ])
+            self.assertEqual(rules["default-src"], "'none'")
+            self.assertEqual(rules["font-src"], "data:")
+            self.assertEqual(rules["img-src"], "data: https:")
+            self.assertEqual(rules["style-src"], "'unsafe-inline'")
             self.assertIn("renderer: { html:", script)
+
+    def test_both_call_pages_include_each_picture_and_only_the_screen_font(self):
+        root = Path(call.HERE)
+        assets = root / "room/bija/call"
+        if not assets.is_dir(): self.skipTest("room/bija/call isn't in the public copy")
+        with mock.patch.object(sys, "path", [str(root / "relay"), *sys.path]):
+            import relay
+
+        def url(file, mime):
+            return f"data:{mime};base64,{base64.b64encode(file.read_bytes()).decode('ascii')}"
+
+        screen_font = url(assets / "google-sans.woff2", "font/woff2")
+        private_font = (root / "lotusid/web/static/fonts/moraic-regular.woff2").read_bytes()
+        for source, html in (("call", call.PAGE), ("relay", relay.call_page())):
+            with self.subTest(source=source):
+                images = re.findall(r'<img\b[^>]*\bsrc="(data:image/[^"]+)"', html)
+                self.assertCountEqual(images, [
+                    url(assets / f"{kind}-{state}.{ext}", f"image/{ext}")
+                    for state in self.words for kind, ext in (("bija", "webp"), ("word", "png"))
+                ])
+                self.assertEqual(re.findall(r'data:font/[^"]+', html), [screen_font])
+                self.assertNotIn("moraic", html.lower())
+                self.assertNotIn(private_font, html.encode())
+                self.assertNotIn(base64.b64encode(private_font).decode("ascii"), html)
+
+    def test_call_look_keeps_text_words_when_assets_are_absent(self):
+        from call_look import fill
+
+        src = (Path(call.HERE) / "call_page.html").read_text(encoding="utf-8")
+        with tempfile.TemporaryDirectory() as root:
+            html = fill(src, root)
+        markup = html.split("<body>", 1)[1].split("<script>", 1)[0]
+        self.assertNotIn("data:image", html)
+        self.assertNotIn("data:font/", html)
+        for word in self.words.values():
+            self.assertRegex(markup, f">{word}<")
+
+    @unittest.skipUnless(shutil.which("node"), "needs node")
+    def test_voice_page_reconnects_when_it_stops_hearing_messages(self):
+        src = (Path(call.HERE) / "call_page.html").read_text(encoding="utf-8")
+        connect = src[src.index("const PAGE_SILENT_S"):src.rindex("</script>")]
+        stubs = """
+const assert = require('node:assert/strict');
+const location = new URL('https://lotus.example/call/page?role=camera');
+const sockets = [], timers = new Map();
+let now = 0, played = 0;
+Date.now = () => now;
+class WebSocket {
+  constructor() { this.closed = false; sockets.push(this); }
+  close() { this.closed = true; }   // the half-open socket never delivers onclose
+  receive(data) { this.onmessage?.({data}); }
+}
+const play = () => played++;
+JSON.parse = () => assert.fail('Unexpected JSON.parse');
+function schedule(run, ms, repeat) {
+  const id = Symbol();
+  timers.set(id, {at: now + ms, run, repeat});
+  return id;
+}
+const setInterval = (run, ms) => schedule(run, ms, ms);
+const setTimeout = (run, ms) => schedule(run, ms, 0);
+const clearInterval = id => timers.delete(id);
+function advance(ms) {
+  const end = now + ms;
+  while (true) {
+    const next = [...timers].sort((a, b) => a[1].at - b[1].at)[0];
+    if (!next || next[1].at > end) break;
+    const [id, timer] = next;
+    now = timer.at;
+    if (timer.repeat) timer.at += timer.repeat;
+    else timers.delete(id);
+    timer.run();
+  }
+  now = end;
+}
+"""
+        checks = """
+const [silent] = sockets;
+advance(24999);
+assert.equal(sockets.length, 1);
+advance(1);
+assert.equal(sockets.length, 2);
+assert.equal(silent.closed, true);
+assert.equal(silent.onmessage, null);
+assert.equal(silent.onclose, null);
+assert.equal(timers.size, 1);
+const live = sockets[1];
+assert.deepEqual(sockets.filter(ws => !ws.closed), [live]);
+for (let i = 0; i < 6; i++) {
+  advance(10000);
+  live.receive('beat');
+}
+assert.equal(sockets.length, 2);
+assert.equal(played, 0);
+advance(20000);
+silent.receive(new ArrayBuffer(2));
+assert.equal(played, 0);
+live.receive(new ArrayBuffer(2));
+assert.equal(played, 1);
+advance(5000);
+assert.equal(sockets.length, 2);
+live.close();
+live.onclose();
+advance(999);
+assert.equal(sockets.length, 2);
+advance(1);
+assert.equal(sockets.length, 3);
+assert.equal(timers.size, 1);
+assert.deepEqual(sockets.filter(ws => !ws.closed), [sockets[2]]);
+"""
+        result = subprocess.run(["node", "-e", stubs + connect + checks], capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     async def test_the_pages_token_opens_nothing_that_takes_lines(self):
         from aiohttp.test_utils import TestClient, TestServer
@@ -1120,6 +1254,31 @@ class Routes(unittest.IsolatedAsyncioTestCase):
             for c in calls.values():
                 for t in c.bg: t.cancel()
             await r2.cleanup(); await r1.cleanup()
+
+    async def test_voice_sends_beats_until_the_socket_closes(self):
+        from aiohttp import web
+        from aiohttp.test_utils import TestClient, TestServer
+
+        c = mock.Mock(ended=False, pages={"camera": set()}, off=False, agent=None)
+        app = call.app(token=self.token, calls={"x": c})
+        send_str = web.WebSocketResponse.send_str
+        beats = []
+
+        async def track_beats(ws, data):
+            if data == "beat":
+                beats.append(asyncio.current_task())
+            await send_str(ws, data)
+
+        with mock.patch.object(call, "PAGE_BEAT_S", 0.01), mock.patch.object(web.WebSocketResponse, "send_str", track_beats):
+            async with TestClient(TestServer(app)) as client:
+                async with client.ws_connect("/voice?bot=x&k=page-x") as page:
+                    self.assertEqual((await page.receive_json(timeout=1))["status"], "joining")
+                    for _ in range(2):
+                        self.assertEqual(await page.receive_str(timeout=1), "beat")
+                await self.until_rt(beats[0].done)
+                self.assertTrue(beats[0].cancelled())
+                self.assertFalse(c.pages["camera"])
+                c.event.assert_called_with("page_closed", role="camera")
 
     async def test_a_returning_bots_page_moves_to_the_new_call(self):
         """Recall's socket away past END_S ends the call, and its return starts a new one. The bot's page only looks for a

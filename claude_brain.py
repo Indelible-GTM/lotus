@@ -40,7 +40,7 @@ directory; a hosted Lotus keeps it on its volume), LOTUS_CLAUDE_BIN.
 """
 import asyncio, contextlib, datetime, glob, hmac, json, os, secrets, shutil, socket, sys, tempfile, time, types
 from aiohttp import web
-import brain_shell, claude_worker, keys, listener, roomy, team, teamshare, tools, voicelevels
+import apptools, brain_shell, claude_worker, keys, listener, plan_usage, roomy, team, teamshare, tools, voicelevels
 from listener import Session, HERE, KB, AGENTS, AUTO_COMPACT_WINDOW
 
 MODEL = os.environ.get("LOTUS_CLAUDE_MODEL") or listener.MODEL
@@ -107,7 +107,7 @@ def instructions():
     tools_here = ADDENDUM.replace(FILES_NOTE, HOSTED_NOTE) if keys.hosted() else ADDENDUM
     if voicelevels.on(): tools_here = tools_here.replace("name_speaker, ", "name_speaker, check_voice, ", 1)
     if teamshare.on(): tools_here = tools_here.replace("add_person, ", "add_person, team_notes, ", 1)
-    return listener.system_prompt() + kb + tools_here + (RUN_NOTE if brain_shell.ON else "")
+    return listener.system_prompt() + kb + tools_here + (RUN_NOTE if brain_shell.ON else "") + apptools.RULE
 
 
 def transcript(sid):
@@ -257,8 +257,23 @@ class Claude:
         self.closers = []
 
 
-class ClaudeSession(listener.FollowUps, Session):
+def listing(connectors):
+    """apptools' listing: a second account of an app is a connector of its own ("claude.ai Gmail e6125a25"). Its address is in what
+    the connector tells the model, not in the list. One whose sign-in ran out is still theirs."""
+    out, on = {}, tools.switched_on()
+    for c in sorted(connectors, key=lambda c: c["name"]):
+        if c.get("status") == "failed" and not claude_worker.kind_of(c, on): continue   # the workers are denied it while it's down: a change once it's back
+        name, ok = claude_worker.bare(c["name"]), bool(claude_worker.kind_of({**c, "status": "connected"}, on))
+        expired = c.get("status") == "needs-auth"
+        if not ok and (expired or not c["name"].startswith("claude.ai ") or tools.stay_off(name)): continue
+        app = out.setdefault(name, {"name": apptools.flat(name, 80), "on": ok, "accounts": {}})
+        app["accounts"][c["name"]] = f"{apptools.flat(c['name'], 80)} has to be connected again in Claude's settings" if expired else ""
+    return out
+
+
+class ClaudeSession(apptools.AppWatch, listener.FollowUps, Session):
     """listener.Session with the `claude` program behind it. Room uses it exactly as it uses the Opus session."""
+    EVERY_S, RESTARTS = 300, True   # `claude mcp list` takes about 8 s; a running program never reads the account's connectors again
     limited = 0.0           # until when the plan's usage limit was said out loud (rate_limit)
     signed_out_told = 0.0   # when a dead sign-in was last said out loud
 
@@ -268,6 +283,7 @@ class ClaudeSession(listener.FollowUps, Session):
         return Claude()
 
     def rules(self): return instructions()
+    def brain_tools(self): return super().brain_tools() + [self.check_apps()]
     def specs(self): return super().specs() + ([DELEGATE, STOP, self.MESSAGE] if self.WORKER_TOOLS else [])
     def launch(self, mcp, prompt): return command(mcp, prompt, self.sid, reads=True), claude_worker.env()   # guest.ClaudeGuest has its own
 
@@ -291,7 +307,30 @@ class ClaudeSession(listener.FollowUps, Session):
         except Exception:
             await tidy(); raise
         self.pump = asyncio.create_task(self.read())
+        if self.apps_in is None:
+            seen = self.apps_record() or {}; self.apps_begin(listing(seen.get("found") or seen.get("apps", [])), bool(self.sid))
         print(f"         (Claude brain: the claude program, {MODEL} at {EFFORT} effort, session {self.sid or 'new'})")
+
+    def apps_record(self): return claude_worker.configured()
+
+    async def apps_look(self):
+        seen = self.apps_record()
+        if seen is None: return None   # never listed
+        found = await asyncio.to_thread(claude_worker.list_all)
+        if not any(c["name"].startswith("claude.ai ") for c in found): return None   # a listing that went wrong (claude_worker.configure)
+        had = {c["name"]: c["status"] for c in seen.get("found") or seen.get("apps", [])}
+        found = [{**c, "status": had.get(c["name"], "failed")} if c["status"] == "failed" else c for c in found]   # down for a moment: as it was
+        return listing(found), found
+
+    async def apps_take(self, raw):
+        """The workers' allowlist, then the program again, on the same session: it reads the account's connectors only as it starts.
+        Its workers are programs of their own, in this session's books, and run on."""
+        await asyncio.to_thread(claude_worker.configure, raw)
+        self.closing = True   # not a death (read)
+        await self.client.disconnect(); self.pump.cancel()
+        await asyncio.gather(self.pump, return_exceptions=True)
+        self.client, self.closing, self.says, self.says_taken, self.cost = Claude(), False, 0, 0, 0.0   # it counts its cost from zero
+        await self.start()
 
     async def messages(self):
         async for m in self.client.lines():
@@ -332,6 +371,7 @@ class ClaudeSession(listener.FollowUps, Session):
         """The plan's usage: logged when it's close, and said once when it has run out (on Nov 30 Lotus just went
         quiet at 22:34 and nobody knew why)."""
         st = info.get("status") or ""
+        plan_usage.claude(info)   # on every turn: Tools shows it
         if st == "allowed": return
         self.event("rate_limit", **{k: info.get(k) for k in ("status", "rateLimitType", "resetsAt", "utilization") if k in info})
         if st != "rejected" or time.time() < self.limited: return

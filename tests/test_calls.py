@@ -4,7 +4,7 @@ what Room does with each. Event dicts are shaped like the partners' real events 
     .venv/bin/python -m unittest discover -s tests
 """
 import _env  # noqa: F401  (first: the made-up team in tests/team.json)
-import asyncio, datetime, os, sys, tempfile, time, unittest
+import asyncio, datetime, json, os, sys, tempfile, time, unittest
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -224,6 +224,141 @@ class RoomCalls(unittest.TestCase):
         with mock.patch.object(call, "LIVE", os.path.join(self.dir.name, "live.json")):
             self.bot(True); call.mark_live("i2", "https://zoom.us/j/2"); self.r.quiet_for_call("i1", True, "Maya is on it")
             self.r.quiet_for_call("i2", False, "nobody here is"); self.assertEqual(self.r.bot_on, "i1")
+
+    def both(self, *call_lines, here, after=0.0, who="Maya"):
+        """`here` is heard in the room, `call_lines` in the call its bot is in (call.py's log), `after` seconds later."""
+        import call
+        end = time.time()
+        async def go():
+            async def there():
+                await asyncio.sleep(after)
+                with open(os.path.join(self.dir.name, "i1.jsonl"), "a") as f:
+                    for t in call_lines: f.write(json.dumps({"at": datetime.datetime.now().isoformat(timespec="milliseconds"), "kind": "line", "who": "Maya", "text": t}) + "\n")
+            t = asyncio.ensure_future(there())
+            await self.r.hear(line(here, who=who), end); await t
+        n = len(self.r.pending); run(go())
+        return [t for _, t in self.r.pending[n:]]
+
+    def silent_room(self):
+        """Dec 8: its bot got into a call from a pasted link, nobody had spoken here for minutes, and Lotus answered the note with "Quiet."."""
+        import call
+        for k, v in (("LIVE", os.path.join(self.dir.name, "live.json")), ("DIR", self.dir.name)):
+            p = mock.patch.object(call, k, v); p.start(); self.addCleanup(p.stop)
+        self.bot(True, "Call"); self.r.pending, self.r.wake = [], False
+
+    def test_a_question_heard_in_the_call_too_is_the_calls_to_answer(self):
+        for there, after in ((["Hey, Lotus. What time is it?"], 0), (["Hey Lotus,", "what time is it?"], 0), (["Hey Lotus, what time is it?"], 0.4)):
+            with self.subTest(there=there, after=after):
+                self.setUp(); self.silent_room()
+                new = self.both(*there, here="hey lotus what time is it", after=after)
+                self.assertNotIn("what time", "".join(new))                # the room's Lotus never has the question, not even the first
+                self.assertEqual(len(new), 1); self.assertIn("heard in the call \"Call\" too", new[0]); self.assertIn("Event i1.", new[0]); self.assertTrue(self.r.wake)
+                self.assertEqual(self.both("What's on my calendar tomorrow?", here="what's on my calendar tomorrow"), [])   # told once; left to the call each time
+
+    def test_a_question_only_the_room_heard_is_the_rooms(self):
+        self.silent_room()
+        new = self.both("So the launch moves to Thursday, yes?", here="Lotus, what time is it?", who="Lena")
+        self.assertIn("Lotus, what time is it?", "".join(new)); self.assertNotIn("heard in the call", "".join(new))
+
+    def test_a_word_both_happen_to_hear_shows_nothing(self):
+        self.silent_room(); self.assertIn("Yeah.", "".join(self.both("Yeah.", here="Yeah.")))
+
+    def test_words_from_earlier_in_the_call_dont_count(self):
+        self.silent_room()
+        with open(os.path.join(self.dir.name, "i1.jsonl"), "w") as f:
+            f.write(json.dumps({"at": (datetime.datetime.now() - datetime.timedelta(minutes=2)).isoformat(), "kind": "line", "text": "Lotus, what time is it?"}) + "\n")
+        self.assertIn("what time", "".join(self.both(here="Lotus, what time is it?", who="Lena")))
+
+    def test_off_the_record_waits_for_no_call_and_stays(self):
+        """A line still waiting for the call's copy never comes after the request: its "Lotus" would end what they asked for."""
+        self.silent_room(); r = self.r
+        async def go():
+            first = asyncio.ensure_future(r.hear(line("Lotus, is it raining?", who="Lena"), time.time())); await asyncio.sleep(0.05)
+            ask = line("Lotus, off the record.", who="Lena"); ask["off_record"] = r.asks_off_record(ask); self.assertTrue(ask["off_record"])
+            t, r.off_until = time.time(), time.time() + listener.OFF_S                     # as Room.line has it
+            await asyncio.gather(first, r.hear(ask, time.time())); return time.time() - t
+        with mock.patch.object(r, "later"), mock.patch("builtins.print"), mock.patch.object(r, "to_wait", side_effect=r.to_wait) as kept: took = run(go())
+        self.assertEqual(r.mute_level(), "recording"); self.assertLess(took, 1); self.assertIn("raining", str(kept.call_args_list))
+
+    def test_told_again_once_they_had_left_and_are_back(self):
+        self.silent_room(); ask = "Lotus, what's on tomorrow?"
+        self.assertEqual(len(self.both(ask, here=ask)), 1); self.r.quiet_for_call("i1", True, "Maya is on it here")
+        self.r.quiet_for_call("i1", False, "she left"); self.assertEqual(len(self.both(ask, here=ask)), 1)
+
+    def test_told_again_once_its_bot_was_out_and_is_back(self):
+        self.silent_room(); ask = "Lotus, what's on tomorrow?"
+        self.assertEqual(len(self.both(ask, here=ask)), 1); self.bot(False); self.r.tick_bot(); self.bot(True, "Call"); self.r.pending = []
+        self.assertEqual(len(self.both(ask, here=ask)), 1)
+
+    def test_another_request_at_the_same_moment_is_the_rooms(self):
+        for there, here in (("Lotus, sum that up.", "Lotus?"), ("Lotus, what's the time?", "Lotus, what's the weather?")):
+            with self.subTest(here=here):
+                self.setUp(); self.silent_room(); self.assertNotIn("heard in the call", "".join(self.both(there, here=here, who="Lena")))
+        self.setUp(); self.silent_room(); self.assertIn("heard in the call", "".join(self.both("Lotus.", here="Lotus?")))
+
+    def test_a_question_early_in_a_long_utterance_is_the_calls_too(self):
+        self.silent_room(); now = datetime.datetime.now(); ago = lambda s: (now - datetime.timedelta(seconds=s)).isoformat()
+        with open(os.path.join(self.dir.name, "i1.jsonl"), "w") as f: f.write(json.dumps({"at": ago(21), "kind": "line", "text": "Lotus, what time is it?"}) + "\n")
+        run(self.r.hear({**line("Lotus, what time is it?", who="Maya"), "t": ago(24), "dur": 2.0}, time.time()))
+        self.assertIn("heard in the call", "".join(t for _, t in self.r.pending)); self.assertNotIn("what time", "".join(t for _, t in self.r.pending))
+
+    def test_its_name_ends_a_mute_in_a_call_too(self):
+        self.silent_room(); self.r.keep_muted({None: {"level": "agent", "reason": "asked", "since": datetime.datetime.now().isoformat(), "until": (datetime.datetime.now() + datetime.timedelta(hours=1)).isoformat()}})
+        self.assertTrue(self.r.mute); self.both("Lotus, we're back now.", here="Lotus, we're back now."); self.assertIsNone(self.r.mute)
+
+    def test_lotus_waits_for_a_line_that_waits_for_the_call(self):
+        """"Never mind, Lotus" isn't with it yet: it doesn't speak past it."""
+        self.silent_room(); r = self.r; r.transcribing = False
+        async def go():
+            t = asyncio.ensure_future(r.hear(line("Never mind, Lotus, I found it.", who="Lena"), time.time())); await asyncio.sleep(0.05)
+            held = r.transcribing; await t; return held
+        self.assertTrue(run(go())); self.assertFalse(r.transcribing)
+
+    def test_a_mute_set_while_a_line_waits_stands(self):
+        for level in ("recording", "agent"):
+            with self.subTest(level=level):
+                self.setUp(); self.silent_room(); r = self.r
+                async def go():
+                    t = asyncio.ensure_future(r.hear(line("Lotus, thanks, that was great.", who="Lena"), time.time())); await asyncio.sleep(0.05)
+                    with mock.patch.object(r, "expire_later"): r.set_mute(30, level, "asked")
+                    await t
+                run(go()); self.assertEqual(r.mute_level(), level)
+
+    def test_a_request_for_privacy_in_other_words_reaches_the_room_too(self):
+        self.silent_room(); ask = "Lotus, I'd like the next part to be private."
+        self.assertIsNone(self.r.asks_off_record(line(ask))); self.assertIn("private", "".join(self.both(ask, here=ask)))
+
+    def test_a_short_request_the_call_has_in_two_pieces_is_the_calls(self):
+        self.silent_room(); self.assertIn("heard in the call", "".join(self.both("Lotus.", "What time?", here="Lotus, what time?")))
+
+    def test_what_the_calls_lotus_never_said_wasnt_heard_there(self):
+        self.silent_room(); now = datetime.datetime.now().isoformat()
+        with open(os.path.join(self.dir.name, "i1.jsonl"), "w") as f:
+            for e in ({"outcome": "mute", "text": "What time is it?"}, {"outcome": "said", "text": None}): f.write(json.dumps({"at": now, "kind": "say", **e}) + "\n")
+        self.assertIn("what time", "".join(self.both(here="Lotus, what time is it?", who="Lena")))
+
+    def order(self, *texts):
+        """What Room does, in order, with these lines handed over at once and then the conversation's end."""
+        r, did = self.r, []
+        async def on_line(ln, end=None): did.append(ln["text"]); await asyncio.sleep(0.05)
+        async def on_end(): did.append("end")
+        async def go():
+            r.loop, r.heard_t = asyncio.get_running_loop(), {}
+            with mock.patch.object(r, "on_line", on_line), mock.patch.object(r, "on_end", on_end):
+                for t in texts: r.line(line(t, who="Lena"))
+                r.end(); await asyncio.sleep(0.3 if not self.waits else listener.IN_CALL_S + 0.5)
+        run(go()); return did
+
+    def test_a_conversation_ends_after_its_last_line(self):
+        said = ["Let's move the launch.", "To Thursday then, yes?"]; self.waits = False
+        self.assertEqual(self.order(*said), [*said, "end"])          # no call is on
+        self.setUp(); self.silent_room(); self.waits = True; self.assertEqual(self.order(*said), [*said, "end"])
+
+    def test_a_line_that_couldnt_be_compared_keeps_its_place(self):
+        import call
+        self.silent_room(); self.waits = False
+        with mock.patch.object(call, "said_lately", side_effect=TypeError), mock.patch("builtins.print"):
+            self.assertEqual(self.order("Let's move the launch.", "To Thursday then, yes?"), ["Let's move the launch.", "To Thursday then, yes?", "end"])
 
     def test_heads_up_wakes_lotus(self):
         self.r.on_call("told", self.call)

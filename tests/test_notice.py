@@ -69,7 +69,21 @@ class Told(test_mute.Temp):
         self.hear("maya", "ana"); self.assertEqual(self.played, [])            # one line isn't surely someone new
         self.hear("ana"); self.assertEqual(self.played, [notice.WORDS])
         self.hear("ana", "maya", "ana", "ben", "ben", "ben"); self.assertEqual(len(self.played), 1)   # another label too
-        self.hear("ana", "ana", conv=B); self.assertEqual(len(self.played), 2)
+        self.hear("ana", "ana", conv=B); self.assertEqual(len(self.played), 1)   # a lull: the next conversation, the same visit
+        self.r.guests.end(); self.hear("ana", "ana", conv="later"); self.assertEqual(len(self.played), 2)   # a new visit
+
+    def test_voices_that_keep_coming_back_after_lulls_are_told_once(self):
+        """A call on speaker: unknown voices with 3-8 minute lulls between them. Each lull ends a conversation (2 minutes), not
+        the visit (speaker.GUEST_VISIT_S of no unknown voice), so they are told once, not every few minutes."""
+        self.hear("ana", "ana", "ben", "ben"); self.assertEqual(self.played, [notice.WORDS])
+        for i, minutes in enumerate((3, 8, 5, 7)):
+            self.r.guests.heard_at -= minutes * 60   # that long since an unknown voice: listen.py's loop asks expire()
+            self.r.guests.expire()
+            self.hear("ben", "ana", "ben", conv=f"after lull {i}")
+        self.assertEqual(len(self.played), 1)
+        self.r.guests.heard_at -= speaker.GUEST_VISIT_S
+        self.r.guests.expire()   # half an hour with none: whoever speaks next is told
+        self.hear("ana", "ana", conv="next visit"); self.assertEqual(len(self.played), 2)
 
     def test_not_for_people_it_knows_or_short_lines(self):
         self.hear("maya", "theo", "maya", "lena", "maya"); self.hear("ana", "ana", "ana", dur=1.0)
@@ -89,6 +103,7 @@ class Told(test_mute.Temp):
             run(go()); self.hear("ana", "ana", "ana", conv=level); self.assertEqual((self.played, self.records()), ([], []))
             self.r.unmute("its name"); self.hear("ana", conv=level); self.assertEqual(len(self.played), 1); self.played.clear()
             for f in glob.glob(os.path.join(self.r.logs, "listener-*")): os.remove(f)
+            self.r.guests.end()   # each level a visit of its own
 
     def begins(self, what, conv=A):
         """`what` happens while the notice waits for a pause, and then there is one."""
@@ -103,6 +118,7 @@ class Told(test_mute.Temp):
         self.begins(lambda: self.r.set_mute(30, "recording", "private")); self.r.unmute("its name")
         live = types.SimpleNamespace(live=lambda: [{"link": None}]); idle = self.r.calls
         self.begins(lambda: (setattr(self.r, "calls", live), setattr(self.r, "named_at", time.time())), conv=B); self.r.calls = idle
+        self.r.guests.end()   # a new visit, so Ana's voice is new again and the notice waits on her second line, as it did
         self.begins(lambda: self.r.notice.hear(line("Hello.", conv="next")), conv="last")
         self.assertEqual((self.played, self.records()), ([], [])); self.assertFalse(any(p.get("text") for p in self.pages))
 
@@ -190,7 +206,8 @@ class Told(test_mute.Temp):
         run(go()); self.assertEqual(self.played, [])
 
     def test_a_known_person_whose_voice_was_put_right_isnt_someone_new(self):
-        self.hear("ana"); self.r.guests.name("Guest 1", "theo"); self.hear("ana", "ana"); self.assertEqual(self.played, [])
+        for _ in range(2): self.r.guests.assign(A, self.v("ana"), 3.0)
+        self.r.guests.name("Guest 1", "theo"); self.hear("ana", "ana"); self.assertEqual(self.played, [])
 
     def test_the_next_conversation_takes_it_off_the_page(self):
         self.over = True; self.hear("ana", "ana"); self.assertEqual(self.pages[-1]["text"], notice.WORDS)

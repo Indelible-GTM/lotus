@@ -22,7 +22,7 @@ Standard library only: wizard.py and service.py use it before (or without) the v
     python3 claude_worker.py apps            # the account's connectors, and which ones workers may use
     python3 claude_worker.py run "brief"     # one worker, here (keep it to reads: it acts for real)
 """
-import asyncio, contextlib, json, os, re, shutil, subprocess, sys, time, uuid
+import asyncio, contextlib, json, os, re, shutil, subprocess, sys, threading, time, uuid
 from urllib.parse import urlparse
 import codex_worker   # GROUPS: the same kinds of connector, by ChatGPT's names
 import keys           # the person's saved keys (by name), and the lowest priority for everything run here
@@ -131,14 +131,18 @@ def parse_list(text):
     return out
 
 
+LISTING = threading.Lock()   # one at a time: each starts every connector, and two at once froze a 2 GB machine (Dec 4)
+
+
 def list_connectors(h=None, timeout=45, deny=()):
     """Every MCP server the signed-in `claude` would load, from `claude mcp list` (no model call; about 7 s), with the
     servers named in `deny` turned off first."""
     cli = claude_bin()
     if not cli: raise FileNotFoundError("claude isn't installed")
     off = ["--settings", json.dumps({"deniedMcpServers": [{"serverName": n} for n in sorted(deny)]})] if deny else []
-    r = subprocess.run(keys.lowest([cli, *off, "mcp", "list"]), capture_output=True, text=True, timeout=timeout, env=env(h),
-                       stdin=subprocess.DEVNULL)
+    with LISTING:
+        r = subprocess.run(keys.lowest([cli, *off, "mcp", "list"]), capture_output=True, text=True, timeout=timeout, env=env(h),
+                           stdin=subprocess.DEVNULL)
     return parse_list(r.stdout)
 
 

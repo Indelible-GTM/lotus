@@ -91,7 +91,7 @@ def talks(since, now, folder):
                 if p[1] + datetime.timedelta(minutes=mins + 1) < since: continue
                 people = [] if not who or who[1] == "none named" else who[1].split(", ")
                 found.append(({"id": cid[1], "title": p[0][:200], "at": out(p[1].isoformat()), "minutes": mins, "people": people[:12],
-                               "call": not copy and bool(store.CALL.fullmatch(cid[1])), "from": store.shared(t) if copy else None}, t))
+                               "call": not copy and bool(store.CALL.fullmatch(cid[1])), "from": store.shared(t) if copy else None, "team": copy and store.for_team(t)}, t))
     return sorted(found, key=lambda x: x[0]["at"], reverse=True)
 
 

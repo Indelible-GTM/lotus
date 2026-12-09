@@ -44,7 +44,7 @@ class About(unittest.TestCase):
         self.assertTrue(n.startswith("# Mine\n\nBe brief.\n\n## Routines\n\n- daily at 9: news\n")); self.assertIn("### Their work", n)   # its heading can't end the section
         v = about.view()
         self.assertEqual((v["state"], v["file"]), ("ready", "Maya runs a bakery.\n\n### Their work\n- Bread"))
-        self.assertEqual([x["label"] for x in v["notes"]], ["You", "Your days", "To hand off", "Your style"])   # the one not answered is left out
+        self.assertEqual([x["label"] for x in v["notes"]], ["You", "Business", "AI today", "From Lotus"])   # the one not answered is left out
         self.assertEqual(v["asks"], [{"text": "Any new orders?", "logo": "gmail"}, {"text": "What's a good rye?", "logo": ""}])
         with open(about.FILE) as f: self.assertNotIn("canary-words", f.read())
         about.change("## Me\nI sell cakes."); v = about.view()

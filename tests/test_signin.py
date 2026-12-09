@@ -250,7 +250,7 @@ class Flow(unittest.TestCase):
 
     def test_a_second_visit_doesnt_list_again(self):
         gate, calls = threading.Event(), []
-        def slow(how, only_stale): calls.append(how); gate.wait(2)
+        def slow(how, only_stale, first=False): calls.append(how); gate.wait(2)
         with mock.patch.object(signin, "list_apps", slow):
             signin.in_background("claude", False); signin.in_background("claude", False)
             self.assertTrue(signin.refreshing()); gate.set()
@@ -258,6 +258,70 @@ class Flow(unittest.TestCase):
                 if not signin.refreshing(): break
                 time.sleep(0.01)
         self.assertEqual(calls, ["claude"])
+
+    def test_a_new_chatgpt_sign_in_is_still_looking_not_empty(self):
+        """Never listed: the page hears "still looking", not "no apps" (Dec 8: it said none on an account with several).
+        While the brain lists (its marker) nothing more starts; with nobody listing, the page's visit starts one."""
+        h, seen, calls = os.path.join(self.d, "codex-home"), [None], []
+        def configure(force=False):
+            calls.append(force); time.sleep(0.1)
+            seen[0] = {"at": time.time(), "apps": [{"id": "connector_gmail", "name": "Gmail", "kind": "mail"}], "connected": []}
+        with mock.patch.dict(os.environ, {"LOTUS_CODEX_HOME": h}), mock.patch.object(signin, "using", lambda: "codex"), \
+             mock.patch.object(signin, "able", lambda: "codex"), mock.patch.object(signin.codex_worker, "configured", lambda *a: seen[0]), \
+             mock.patch.object(signin.codex_worker, "configure", configure), mock.patch.object(signin, "restart_when_idle"):
+            with signin.codex_worker._listing(h):                                        # the brain's first listing
+                t = signin.handle({"kind": "tools"})
+                self.assertTrue(t["refreshing"]); self.assertNotIn("chatgpt", t["tools"]); self.assertEqual(calls, [])
+            t = signin.handle({"kind": "tools"})                                         # it failed: this visit lists
+            self.assertTrue(t["refreshing"])
+            for _ in range(200):
+                if not signin.refreshing(): break
+                time.sleep(0.01)
+            t = signin.handle({"kind": "tools", "again": "1"})
+            self.assertEqual(calls, [False]); self.assertFalse(t["refreshing"])
+            self.assertEqual([a["name"] for a in t["tools"]["chatgpt"]["on"]], ["Gmail"])
+
+    def test_nobody_signed_in_lists_nothing(self):
+        """A new hosted Lotus is set to claude before anyone signs in: the page's visit doesn't list Claude's apps then."""
+        with mock.patch.object(signin, "using", lambda: "claude"), mock.patch.object(signin, "able", lambda: None), \
+             mock.patch.object(signin.claude_worker, "configured", lambda *a: None), \
+             mock.patch.object(signin.claude_worker, "configure") as configure:
+            signin.handle({"kind": "tools"})
+            for _ in range(200):
+                if not signin.refreshing(): break
+                time.sleep(0.01)
+            configure.assert_not_called()
+
+    def test_a_listing_cut_short_doesnt_block_the_next(self):
+        """A marker a restart left behind: a dead pid, an earlier boot, too old, or not a pid at all."""
+        h = os.path.join(self.d, "codex-home"); os.makedirs(h)
+        mark = lambda pid, boot=signin.codex_worker._boot(): open(os.path.join(h, f"lotus-apps.listing.{pid}"), "w").write(boot)
+        mark(999999999); mark(1); mark("x"); mark(os.getpid(), "an-earlier-boot")
+        self.assertFalse(signin.codex_worker.listing(h)); self.assertEqual(os.listdir(h), [])
+        mark(os.getpid()); old = time.time() - signin.codex_worker.LISTING_MAX_S - 1
+        os.utime(os.path.join(h, f"lotus-apps.listing.{os.getpid()}"), (old, old))
+        self.assertFalse(signin.codex_worker.listing(h))
+        mark(os.getpid()); self.assertTrue(signin.codex_worker.listing(h))           # this process, listing now
+
+    def test_a_failed_first_chatgpt_listing_is_made_again(self):
+        """The brain's first listing failed: coming back from ChatGPT lists here, and Lotus restarts to use the apps. Not while
+        another process is listing (the brain's marker), and a dead process's marker doesn't count."""
+        h, seen, calls = os.path.join(self.d, "codex-home"), [None], []
+        def configure(force=False): calls.append(force); seen[0] = {"at": time.time(), "apps": [{"id": "connector_gmail", "name": "Gmail", "kind": "mail"}]}
+        with mock.patch.dict(os.environ, {"LOTUS_CODEX_HOME": h}), mock.patch.object(signin, "using", lambda: "codex"), \
+             mock.patch.object(signin, "able", lambda: "codex"), mock.patch.object(signin.codex_worker, "configured", lambda *a: seen[0]), \
+             mock.patch.object(signin.codex_worker, "configure", configure), mock.patch.object(signin, "restart_when_idle") as restart:
+            with signin.codex_worker._listing(h):                                       # the brain is listing
+                self.assertTrue(signin.codex_worker.listing()); signin.list_apps("codex")
+            self.assertEqual((calls, seen[0]), ([], None)); restart.assert_not_called()
+            open(os.path.join(h, "lotus-apps.listing.999999999"), "w").close()        # a process that died mid-listing
+            self.assertFalse(signin.codex_worker.listing())
+            signin.handle({"kind": "tools", "refresh": "1"})
+            for _ in range(200):
+                if not signin.refreshing(): break
+                time.sleep(0.01)
+            self.assertEqual(calls, [False]); restart.assert_called_once()
+            self.assertEqual(signin.handle({"kind": "tools", "again": "1"})["refreshing"], False)
 
     def test_with_both_sign_ins_both_stale_listings_are_made(self):
         """At a start, ChatGPT's waits for Claude's; it isn't skipped (Dec 7: Slack never came)."""
