@@ -99,7 +99,7 @@ One board covers a small meeting room or a table of 4-6 people.
   </picture>
 </p>
 
-A printable housing for the board and speaker (two prints, about two hours in PLA) is coming to this repo.
+A printable housing for the board and speaker is in [hardware/housing](hardware/housing/README.md): two parts in one colour, about two hours in PLA, no glue or screws.
 
 ## What it costs to run
 
