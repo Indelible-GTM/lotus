@@ -29,6 +29,21 @@ class FakeSd:
     def InputStream(self, **kw): self.opened = kw; return kw
 
 
+class NoMicYet(unittest.TestCase):
+    def test_waits_for_a_microphone_instead_of_exiting(self):
+        sd, looks, slept = FakeSd(), [], []
+        def query(kind):
+            looks.append(kind)
+            if len(looks) < 3: raise RuntimeError("Error querying device -1")
+            return {"name": "USB Mic"}
+        sd.query_devices, sd._terminate, sd._initialize = query, lambda: looks.append("rescan"), lambda: None
+        out = io.StringIO()
+        with redirect_stdout(out): name = mac.device(sd, "input", sleep=slept.append)
+        self.assertEqual((name, slept, looks.count("rescan")), ("USB Mic", [5], 1))
+        self.assertIn("no microphone", out.getvalue())
+        self.assertEqual(out.getvalue().count("Waiting"), 1)   # said once, not on every look
+
+
 def block(n=512, v=1000): return np.full(n, v, np.int16)
 
 

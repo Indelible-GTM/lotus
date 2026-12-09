@@ -39,10 +39,10 @@ and whose voice shows it, or who tapped "That's me" on their own Lotus page (Cal
 """
 import asyncio, base64, collections, contextlib, datetime, fractions, importlib, itertools, json, os, queue, re, socket, sys, threading, time, unicodedata
 import numpy as np
-import keys, mute, roomy, team
+import keys, mute, plan_usage, roomy, team
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-DIR = os.path.join(HERE, "logs", "calls")
+DIR = os.environ.get("LOTUS_CALLS_DIR") or os.path.join(HERE, "logs", "calls")   # set by tests: several run at once
 PORT = int(os.environ.get("LOTUS_CALL_PORT", "7870"))
 # Its name, also as a possessive ("Lotus's screen"). It answered to "Jarvis" and that name's mishearings until Dec 2026.
 NAMED = re.compile(r"\blotus(?:'?s)?\b", re.I)
@@ -91,6 +91,7 @@ NOT_NOW = re.compile(r"(?:(?:ok|okay|no|hey|please|sorry|wait)\W+)*(?:lotus\W+(?
 END_S = 90
 LEFT_DELAYS = (1, 2, 3, 4, 10)   # ask at 1, 3, 6, 10 s, then every 10 s
 LEAD = 0.5           # seconds of voice queued ahead on the page (the spike's 0.2 underran once over the internet)
+PAGE_BEAT_S = 10     # browser JS needs a message to detect a silent voice socket
 CONTEXT = 150        # at most this many lines go to Opus at once (the rest of a long stretch is summarised as a count)
 WRAP_S = 180         # Lotus has this long to wrap up a finished call before it's saved without a summary
 # A turn with nothing from the model this long (Lotus's own tools running don't count) is stuck: Lotus says HOLD to whoever
@@ -527,7 +528,7 @@ class Call:
         self.intent, self.loop, self.bot_id = intent, loop, rec.get("bot_id")
         CALLS[intent] = self
         os.makedirs(DIR, exist_ok=True)
-        self.out = os.path.join(DIR, re.sub(r"[^\w-]", "_", intent) + ".jsonl")
+        self.out = log_path(intent)
         self.people, self.raw_seen = {}, set()     # participant id -> {"name", "claims", "partner", "by"} (place); ids whose raw object is logged
         self.sure, self.friends = {}, {}            # participant id -> how we know it's the partner they say ("voice", "tap": confirm); -> a friend's People-list name, by voice
         self.asking_who = set()                     # participant ids ask_who is on
@@ -1118,7 +1119,7 @@ class Call:
             out = await self.speak(r)
             if out in ("said", "over"): break
             begun += out == "stopped"
-            if out == "mute": await asyncio.sleep(1)   # its page is away
+            if out in ("mute", "voice"): await asyncio.sleep(1)   # its page is away, or its voice failed
 
     async def tell_recall(self, on):
         """The call's chat, and off, Recall's copy marked to be deleted (calls.off_record). That mark mustn't be lost: tried until
@@ -1286,7 +1287,7 @@ class Call:
 
     async def speak(self, r):
         """Says Reply r: "said", "held" (they kept talking), "stopped" (talked over), "over" (the call ended), "mute" (no
-        voice), "off" (the call is off the record), "replaced" (a later reply came before this one began), or, for a report, "given up" (cut off REPORT_TRIES times) or "left" (for_nobody). One reply at a time: the next waits in `lane`.
+        voice), "voice" (its voice failed on this reply: a hosted Lotus has nothing to stand in), "off" (the call is off the record), "replaced" (a later reply came before this one began), or, for a report, "given up" (cut off REPORT_TRIES times) or "left" (for_nobody). One reply at a time: the next waits in `lane`.
         Its wait for a pause goes in r.floor, and why it was mute in r.why, for the say event."""
         if self.ended: return "over"
         if not self.mouth or not self.pages["camera"]:
@@ -1360,7 +1361,7 @@ class Call:
         return "words" if WORDS_S and now - self.heard_at >= REPORT_WORDS_S and now - self.onset_at >= REPORT_WORDS_S else None
 
     async def play(self, r):
-        """Plays Reply r now, in the lane: ("said", "over", "mute" or "stopped", how long it had been heard)."""
+        """Plays Reply r now, in the lane: ("said", "over", "voice", "mute" or "stopped", how long it had been heard)."""
         parts = r.parts
         if r.played or r.gen != self.mouth.gen:
             # its pieces were played already (said again), or made before someone talked over another reply: the
@@ -1378,6 +1379,7 @@ class Call:
         if done: return "said", cut_after
         if self.ended: return "over", cut_after       # its page was closed with the call
         if self.mouth.stop.is_set(): return "stopped", cut_after
+        if parts.unheard: r.why = {"why": "voice failed"}; return "voice", cut_after   # listener.Voice.make: nothing stood in
         r.why = {"why": "not played"}                 # nobody talked over it: the page went, or no sound was made
         return "mute", cut_after
 
@@ -1430,7 +1432,8 @@ class Call:
                  "left": "wasn't said: whoever it's for isn't surely in the call any more. Have a worker send it to them in Slack, and don't tell the others",
                  "off": "wasn't said: the call went off the record first. Say it only if it still matters",
                  "over": "wasn't said: the call is over. If someone is waiting on it, have a worker send it to them in Slack",
-                 "mute": "wasn't said: your voice isn't connected in this call. Have a worker post it in Slack"}
+                 "mute": "wasn't said: your voice isn't connected in this call. Have a worker post it in Slack",
+                 "voice": "wasn't said: your voice service failed on it just now. Say it again in a moment if it still matters"}
 
     def not_heard(self, outcome, text=None):
         """What Opus is told of a reply that wasn't heard (NOT_HEARD)."""
@@ -1683,6 +1686,10 @@ def _offset():
 
 
 LIVE = None   # logs/calls/live.json unless set (tests)
+TAIL_BYTES = 65536   # the end of a call's log, as said_lately reads it: many minutes of talk
+
+
+def log_path(intent): return os.path.join(DIR, re.sub(r"[^\w-]", "_", intent) + ".jsonl")
 
 
 def _live(): return LIVE or os.path.join(DIR, "live.json")
@@ -1723,6 +1730,18 @@ def live_calls(path=None):
     for k, e in data.items():
         if e.get("over"): continue
         with contextlib.suppress(OSError, TypeError): os.kill(e.get("pid") or 0, 0); out[k] = e
+    return out
+
+
+def said_lately(intent, since):
+    """What people and Lotus said in the call since then (epoch seconds), as texts in order: from the call's log, which has nothing said off the record."""
+    out = []
+    with contextlib.suppress(OSError), open(log_path(intent), "rb") as f:
+        f.seek(max(0, f.seek(0, os.SEEK_END) - TAIL_BYTES))
+        for l in f.read().splitlines():
+            with contextlib.suppress(ValueError, KeyError, TypeError):   # the first may be cut
+                e = json.loads(l)
+                if (e["kind"] == "line" or e["kind"] == "say" and e["outcome"] == "said") and isinstance(e["text"], str) and datetime.datetime.fromisoformat(e["at"]).timestamp() >= since: out.append(e["text"])
     return out
 
 
@@ -2452,6 +2471,7 @@ class CallClaude(CallBrain):
     def rate_limit(self, info):
         """The plan's usage: logged when it's close, and said once when it has run out (ClaudeSession.rate_limit)."""
         st = info.get("status") or ""
+        plan_usage.claude(info)   # the week's share for Tools: a call's turns count too
         if st == "allowed": return
         self.call.event("rate_limit", **{k: info.get(k) for k in ("status", "rateLimitType", "resetsAt", "utilization") if k in info})
         if st != "rejected" or time.time() < self.limited: return
@@ -2485,7 +2505,7 @@ class CallCodex(CallBrain):
         self.dead = False
         self.pump = asyncio.ensure_future(self.read())
         await self.client.hello()
-        with contextlib.suppress(Exception): self.model, self.tier = cx.pick((await self.client.call("model/list", {})).get("data") or [])
+        with contextlib.suppress(Exception): self.model, self.tier = cx.pick(cx.listed(await self.client.call("model/list", {})))
         common = {"model": self.model, "cwd": cx.KB, "sandbox": "read-only", "approvalPolicy": "never",
                   "baseInstructions": await asyncio.to_thread(call_instructions, cx.KB, CODEX_ADDENDUM),
                   **({"serviceTier": self.tier} if self.tier else {})}
@@ -2545,11 +2565,11 @@ class CallCodex(CallBrain):
             self.dropped(e, "codex_error", "turn/start")
 
     def choice(self, args):
-        return {"effort": args.get("effort") if args.get("effort") in self.cw.EFFORTS else "medium"}
+        return {"effort": self.cw.choice(args.get("effort"), args.get("model"), self.cx.OFFERED)}
 
     async def run_worker(self, brief, choice):
-        return await self.cw.run(brief, self.cx.KB, effort=choice["effort"], instructions=team.WORKER_PROMPT,
-                                 model=os.environ.get("LOTUS_CODEX_WORKER_MODEL"))
+        effort, model = self.cw.chosen(choice["effort"])
+        return await self.cw.run(brief, self.cx.KB, effort=effort, instructions=team.WORKER_PROMPT, model=model)
 
 
 def picture(text, jpeg=None):
@@ -2663,13 +2683,15 @@ def call_prompt(sdk=True):
 
 def _page():
     """call_page.html with the team's label and mark (team.py: brand, and mark, an SVG whose first path is drawn) in."""
+    from call_look import fill
+
     p = os.path.join(HERE, "call_page.html")
     if not os.path.exists(p): return ""
-    html = open(p).read().replace("BRAND_LABEL", team.BRAND).replace("COMPANY_NAME", team.COMPANY)
+    with open(p, encoding="utf-8") as f: html = fill(f.read(), HERE)
+    mark = ""
     with contextlib.suppress(OSError, AttributeError):
         mark = re.search(r' d="([^"]+)"', open(team.MARK).read()).group(1)
-        return html.replace("MARK_PATH", mark)
-    return html.replace('<svg class="mark"', '<svg class="mark" style="display:none"')
+    return html.replace("BRAND_LABEL", team.BRAND).replace("MARK_PATH", mark)
 
 
 PAGE = _page()
@@ -2806,12 +2828,24 @@ def app(token=None, calls=None):
         if role not in c.pages: return web.Response(status=400)
         ws = web.WebSocketResponse(heartbeat=30); await ws.prepare(req)
         c.pages[role].add(ws); c.event("page", role=role)
-        if role == "screen" and c.streaming and c.frame: await ws.send_str(json.dumps({"frame": c.frame}))
-        elif role == "screen" and c.screen: await ws.send_str(json.dumps({"show": c.screen}))
-        if role == "camera": await ws.send_str(json.dumps({"status": "off" if c.off else "listening" if c.agent else "joining", "working": []}))
+
+        async def beat():
+            with contextlib.suppress(ConnectionError, RuntimeError):
+                while True:
+                    await asyncio.sleep(PAGE_BEAT_S)
+                    await ws.send_str("beat")
+
+        heartbeat = asyncio.create_task(beat())
         try:
+            if role == "screen" and c.streaming and c.frame: await ws.send_str(json.dumps({"frame": c.frame}))
+            elif role == "screen" and c.screen: await ws.send_str(json.dumps({"show": c.screen}))
+            if role == "camera": await ws.send_str(json.dumps({"status": "off" if c.off else "listening" if c.agent else "joining", "working": []}))
             async for m in ws: pass
-        finally: c.pages[role].discard(ws); c.event("page_closed", role=role)
+        finally:
+            heartbeat.cancel()
+            c.pages[role].discard(ws); c.event("page_closed", role=role)
+            with contextlib.suppress(asyncio.CancelledError):
+                await heartbeat
         return ws
 
     a = web.Application()

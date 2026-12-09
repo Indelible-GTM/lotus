@@ -69,6 +69,27 @@ EMAILS = {p["name"]: p["email"] for p in PEOPLE if p.get("email")}
 PARTNER_EMAILS = tuple(EMAILS[n] for n in PARTNERS if n in EMAILS)
 DOMAIN = (T.get("domain") or (next(iter(EMAILS.values())).split("@")[1] if EMAILS else "")).lower()
 SAY_AS = {p["name"]: p["say_as"] for p in PEOPLE if p.get("say_as")}   # spelled for the voice only; picked by ear
+# What the account pages say (Lotus ID's GET /device "speech", saved by service.py at each sync): {"names": the person's
+# and their teams', "say_as": {name or word: spelling}, "words": [the person's own]}. Read again when it changes, so an
+# edit there is heard from the next reply, with no restart.
+SPEECH = os.path.join(HERE, "data", "speech.json")
+_speech = (None, {})
+
+
+def speech():
+    """data/speech.json as saved, or {} without one."""
+    global _speech
+    try: at = os.stat(SPEECH).st_mtime_ns
+    except OSError: return {}
+    if _speech[0] != at:
+        d = _load(SPEECH)
+        _speech = (at, d if isinstance(d, dict) else {})
+    return _speech[1]
+
+
+def say_as():
+    """{name or word: how the voice should say it}: team.json's, then the account pages' (newer, so theirs win)."""
+    return {**SAY_AS, **(speech().get("say_as") or {})}
 ADMIN = T.get("admin") or "whoever set Lotus up"
 def renamed(new, old):
     """A folder's new path (after the Jarvis -> Lotus rename, Dec 2026), or its old one when only that exists."""

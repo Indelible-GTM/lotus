@@ -90,9 +90,15 @@ def jam_sig(secret, what, host, guest, exp):
 def call_page():
     """call_page.html as call.py's _page() makes it for a team with no mark, branded Lotus."""
     if not CALL_PAGE: return None
-    with open(CALL_PAGE) as f: html = f.read()
-    html = html.replace("BRAND_LABEL", "Lotus").replace("COMPANY_NAME", "Lotus")
-    return html.replace('<svg class="mark"', '<svg class="mark" style="display:none"')
+    import sys
+
+    root = os.path.dirname(CALL_PAGE)
+    if root not in sys.path:
+        sys.path.insert(0, root)  # running relay/relay.py directly from a checkout
+    from call_look import fill
+
+    with open(CALL_PAGE, encoding="utf-8") as f: html = fill(f.read(), root)
+    return html.replace("BRAND_LABEL", "Lotus").replace("MARK_PATH", "")
 
 
 UNSURE = "unsure"   # Tokens.who: Lotus ID couldn't be asked (down, slow, 5xx); not the same as a refused token
@@ -148,13 +154,17 @@ def until(m, *keys):
 
 def page_note(msg):
     """A note from a machine for its room page, rebuilt with only its own fields (strings, capped; until a number): "owed"
-    (an answer the room talked over, said at the next pause: to, text, until), "working" (the jobs running now: what) or
-    "screen" (the cards on the person's screen, screen.py: each rebuilt by its kind)."""
+    (an answer the room talked over, said at the next pause: to, text, until), "working" (the jobs running now: what),
+    "screen" (the cards on the person's screen, screen.py: each rebuilt by its kind) or "people" (who is here, visits.Team.here)."""
     if msg["type"] == "owed":
         return {"type": "owed", "to": str(msg.get("to") or "")[:100], "text": str(msg.get("text") or "")[:NOTE_TEXT], **until(msg)}
     if msg["type"] == "screen":
         cards = msg.get("cards") if isinstance(msg.get("cards"), list) else []
         return {"type": "screen", "cards": [c for c in map(screen_card, cards[-NOTE_CARDS:]) if c]}   # oldest first: the newest are kept
+    if msg["type"] == "people":
+        some = [p for p in msg["people"][:NOTE_ITEMS] if isinstance(p, dict)] if isinstance(msg.get("people"), list) else []
+        return {"type": "people", "alone": msg.get("alone") is True,
+                "people": [{"name": str(p.get("name") or "")[:60], "code": p.get("code") is True, "at": until(p, "at").get("at", 0)} for p in some]}
     what = msg.get("what") if isinstance(msg.get("what"), list) else []
     return {"type": "working", "what": [str(w)[:200] for w in what[:NOTE_ITEMS]]}
 
@@ -604,7 +614,7 @@ class Relay:
             if msg.get("reason") == "board":   # one dialled straight into the Mac, which the relay can't keep off
                 await self.free(page); return await page.bye({"type": "ended", **page.board_has(take=False)})
             await page.bye({"type": "ended", "reason": msg.get("reason", "")})
-        elif t in ("owed", "working", "screen"):   # notes from Lotus for the page in its room (board.Wifi.note); never to a board
+        elif t in ("owed", "working", "screen", "people"):   # notes from Lotus for the page in its room (board.Wifi.note); never to a board
             if mac.room and not mac.room.board: await mac.room.send(page_note(msg))
         elif t in ("task", "copy"):
             await self.task(mac, msg)

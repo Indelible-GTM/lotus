@@ -194,6 +194,8 @@ class Routing(unittest.TestCase):
             page = await sock("/room", "phone-a")
             o = await control(mac); await mac.send_str(json.dumps({"type": "accept", "room": o["room"]}))
             self.assertEqual(await control(page), {"type": "ready"})
+            await mac.send_str(json.dumps({"type": "people", "alone": 1, "people": [{"name": "Dev", "at": 1765000000.5, "code": True, "person": "p9"}, "x", {"name": None, "at": "soon"}]}))
+            self.assertEqual(await control(page), {"type": "people", "alone": False, "people": [{"name": "Dev", "at": 1765000000.5, "code": True}, {"name": "", "at": 0, "code": False}]})   # names, never ids
             await mac.send_str(json.dumps({"type": "owed", "to": "Priya", "text": "17 since October.", "extra": 1}))
             self.assertEqual(await control(page), {"type": "owed", "to": "Priya", "text": "17 since October."})
             await mac.send_str(json.dumps({"type": "owed", "to": "Priya", "text": "17.", "until": 1765000000.5}))   # the page's end for it

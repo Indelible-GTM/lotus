@@ -1,22 +1,59 @@
-<h1 align="center">Lotus</h1>
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/banner-dark.jpg">
+    <img src="docs/assets/readme/banner-light.jpg" alt="Lotus" width="830">
+  </picture>
+</p>
 
-<p align="center"><b>An always-on AI teammate for the room: it knows who's speaking, and does the work.</b></p>
+<p align="center"><b>Makes your agents multiplayer: Lotus knows who's talking in the room, and every ask becomes a worker that knows who asked.</b></p>
 
 <p align="center">
   <a href="https://github.com/Indelible-GTM/lotus/actions/workflows/ci.yml"><img src="https://github.com/Indelible-GTM/lotus/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue.svg" alt="License: Apache-2.0"></a>
+  <img src="https://img.shields.io/badge/runs%20on-macOS%20%7C%20Linux-lightgrey.svg" alt="Runs on macOS and Linux">
 </p>
 
-Lotus sits in your office, listens all day, and joins in like a colleague who has been in the room. Ask it something and it answers. Mention something that needs doing and it hands the job to a background Claude worker, then tells the room when it's done. It's open source and self-hosted: you choose where it runs, which services it talks to and what it keeps.
+<p align="center">
+  <a href="#multiplayer-how-lotus-knows-whos-talking">Multiplayer</a> &middot;
+  <a href="#quick-start">Quick start</a> &middot;
+  <a href="#two-ways-to-run-it">Two ways to run it</a> &middot;
+  <a href="#hardware">Hardware</a> &middot;
+  <a href="#what-it-costs-to-run">Cost</a> &middot;
+  <a href="#privacy-where-your-data-goes">Privacy</a> &middot;
+  <a href="docs/architecture.md">How it works</a>
+</p>
+
+Every agent you use today is single-player: it serves whoever is at the keyboard. Put three people in a room with it and it can't tell who asked for what, whose accounts to use, or who's allowed to ask. Lotus listens to the whole room, names each line by voiceprint, and hands each task to its own worker, briefed with who asked. Owner-only actions take the owner's voice. With teammates on [Lotus ID](https://lotus.audio), each person's asks run on their own Lotus, with their own sign-in and connectors. It's open source and self-hosted: you choose where it runs, which services it talks to and what it keeps.
+
+## Multiplayer: how Lotus knows who's talking
+
+- **Voiceprints, scored per utterance.** Silero VAD ends an utterance at a 0.8 s pause, and Whisper large-v3-turbo transcribes it (on Groq, large-v3 when turbo's daily quota runs low). Two speaker-embedding models, WeSpeaker ResNet34-LM and CAM++-LM (ONNX, on your machine), score its first 3 s against each enrolled person's voiceprint. With three or more people enrolled, a line is named only when the top score clears the next two by a margin (`top + 1.6 × spread ≥ 0.77`, with the top at least 0.34); with fewer, a stricter bar applies, set by how long the line is. See [`speaker.py`](speaker.py).
+- **Unsure means Unknown, never a guess.** A line gets a name only when one voice clearly beats the rest. Otherwise it stays Unknown, because a wrong name is worse than none. See [how Lotus works](docs/architecture.md).
+- **Guests stay guests.** A voice it doesn't know becomes `Guest 1` or `Guest 2` for that conversation. The guest's voiceprint is held in memory only and never written to disk, and Lotus can learn the guest's name for that conversation.
+- **Routing by person, never by name.** Two teammates called Sara become "Sara 1" and "Sara 2", and when a spoken name fits more than one person, Lotus asks rather than guess. With teammates on Lotus ID, an ask goes to the speaker's own Lotus, with their plan and their memory.
+- **Owner-only actions take the owner's voice.** Only the owner, in their own voice, within the last minute of the conversation, can switch on an app, connect one or teach Lotus a routine. A routine line edited by hand won't run on its schedule until the owner saves it again. It's a guard against the wrong person's ask, not authentication.
+- **Every worker is briefed on who it's for.** Lotus writes each task a self-contained brief: what was asked, by whom, the context from the room, and what done looks like. The worker is Anthropic's unmodified `claude` CLI, or OpenAI's Codex, on your sign-in (with Lotus ID, the asker's), limited to an allowlist of connectors. Each task gets its own worker, and they run in parallel. On Claude, Lotus picks the model per task. Where the worker's program takes messages mid-run, you can steer it by voice and it picks up the change at its next step; otherwise a follow-up waits until the worker reports.
+
+> [!NOTE]
+> Voiceprints decide whose Lotus runs an ask. They aren't authentication: anyone in earshot can reach Lotus, so run it where a mistake stays contained. See [SECURITY.md](SECURITY.md). Naming was measured with three enrolled people; with more, fewer lines get a name.
 
 ## What it does
 
-- **Hears the whole room, all day.** A four-mic conference board (or your MacBook) feeds speech detection and Whisper. There's no button to press. Say "Lotus", or just talk to it: a small fast model reads every line and wakes Claude when someone may need it.
-- **Knows who's speaking.** Voiceprints, built on your own machine, put a name on each line. Voices it doesn't know become `Guest 1`, `Guest 2`, and it can learn a guest's name from the conversation.
-- **Does the work in parallel.** Lotus doesn't do tasks itself. It writes a brief and hands each task to its own Claude worker, with the tools you've connected, so several jobs can run at once while it keeps listening.
-- **Speaks like a person in the room.** It waits for a pause, starts talking after its first sentence, and stops when someone talks over it. It can go quiet for a call or for an hour, or stop recording altogether ("off the record").
-- **Remembers the work.** At the end of each conversation it writes a title and summary and saves work conversations as searchable transcripts (Markdown files by default). Personal chat isn't saved.
-- **Optional: joins your online calls.** With a Recall.ai key it can send a notetaker to Zoom, Meet or Teams calls, or take part itself.
+- **Hears the whole room, all day.** A four-mic conference board (or your MacBook) feeds speech detection and Whisper. There's no button to press. Say "Lotus", or just talk to it: with a Jev key, a small fast model reads every line and wakes Claude when someone may need it.
+- **Turn-taking, not push-to-talk.** It waits for a pause, starts talking after its first phrase, and stops when someone talks over it. It can go quiet for a call or for an hour, or stop recording altogether: anyone, a guest included, can say "Lotus, off the record".
+- **Remembers the work, by speaker.** At the end of each conversation it writes a title and summary and saves work conversations as searchable transcripts (Markdown files, unless you set up a database), with a name on every line. BM25 search covers a synthetic year (2,700 lines a day) in under a second. Personal chat isn't saved.
+- **Optional: joins your online calls.** With a Recall.ai key it can send a notetaker to Zoom, Meet or Teams calls, or take part itself. On a call the meeting names each line, so it doesn't need voiceprints.
+
+## How it works
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/how-it-works-dark.png">
+    <img src="docs/assets/readme/how-it-works-light.png" alt="Mics, then speech to text, then who's talking, then the gate, then Lotus, then workers. Lotus answers the room by voice." width="830">
+  </picture>
+</p>
+
+Every stage, with the measurements behind each threshold, is in **[How Lotus works](docs/architecture.md)**.
 
 ## Quick start
 
@@ -55,6 +92,15 @@ For the board setup:
 
 One board covers a small meeting room or a table of 4-6 people.
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/puck-dark.jpg">
+    <img src="docs/assets/readme/puck-light.png" alt="The Lotus puck: the printed housing, with the board and speaker inside, its twelve LEDs lit" width="560">
+  </picture>
+</p>
+
+A printable housing for the board and speaker (two prints, about two hours in PLA) is coming to this repo.
+
 ## What it costs to run
 
 Lotus is free software. These services are billed to you:
@@ -70,6 +116,9 @@ These figures are from one deployment; your bill depends on how much your room t
 
 ## Privacy: where your data goes
 
+> [!IMPORTANT]
+> Audio goes to Groq (or stays on your Mac), text goes to Anthropic and optionally TypeSafe, and voiceprints stay on your machine unless you pair it with Lotus ID, which stores the ones recorded there. **Not everything stays local.** Before you switch it on, tell everyone who'll be in earshot, and get consent before enrolling anyone's voice. Voiceprints are biometric data in many places. See **[docs/privacy-and-consent.md](docs/privacy-and-consent.md)**.
+
 Lotus records a room, so be exact about what leaves your machine:
 
 | Data | Where it goes |
@@ -84,11 +133,10 @@ Lotus records a room, so be exact about what leaves your machine:
 
 If you use Lotus from a phone or browser, or a board over the internet, the room's audio also passes through the relay (`LOTUS_RELAY`, by default the one run by the makers of Lotus), which stores and logs none of it.
 
-So: audio goes to Groq (or stays on your Mac), text goes to Anthropic and optionally TypeSafe, and voiceprints stay on your machine unless you pair it with Lotus ID, which stores the ones recorded there. **Not everything stays local.** Before you switch it on, tell everyone who'll be in earshot, and get consent before enrolling anyone's voice. Voiceprints are biometric data in many places. See **[docs/privacy-and-consent.md](docs/privacy-and-consent.md)**.
-
 ## Security
 
-Anything said within earshot can reach Lotus, including a guest, a TV or a video, and Lotus can start workers with full tool access on its host. Keep the dashboard off the public internet, protect the board key, and give workers only the tool access they need. Read **[SECURITY.md](SECURITY.md)** for the threat model and how to report a vulnerability.
+> [!WARNING]
+> Anything said within earshot can reach Lotus, including a guest, a TV or a video, and Lotus can start workers with full tool access on its host. Keep the dashboard off the public internet, protect the board key, and give workers only the tool access they need. Read **[SECURITY.md](SECURITY.md)** for the threat model and how to report a vulnerability.
 
 ## Learn more
 

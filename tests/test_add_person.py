@@ -162,7 +162,7 @@ class WS { constructor(u) { this.readyState = 0; this.sent = []; sockets.push(th
   close() { this.readyState = 3; if (this.onclose) this.onclose(); } open() { this.readyState = 1; this.onopen(); }
   says(m) { this.onmessage({data: JSON.stringify(m)}); } }
 const addEventListener = () => {}; const WebSocket = WS, RELAY = "wss://relay.example", S = {}, document = {visibilityState: "visible", addEventListener() {}};
-const $ = (i) => els[i] || (els[i] = {hidden: false, disabled: false, textContent: "", value: "", focus() {}, replaceChildren() {}});
+const $ = (i) => els[i] || (els[i] = {hidden: false, disabled: false, textContent: "", value: "", focus() {}, replaceChildren() {}, open: false, showModal() { this.open = true; }, close() { this.open = false; }});
 const store = {get: (k) => kv[k] ?? null, set: (k, v) => { if (v === null) delete kv[k]; else kv[k] = v; }};
 const deviceToken = () => kv.token, forgetToken = () => { delete kv.token; }, pairing = (why) => shown.push("pairing: " + why), say = (s, d) => shown.push(d);
 const end = () => {}, hideStart = () => {}, ring = () => {}, start = () => shown.push("own room");
@@ -172,7 +172,7 @@ const out = {}, go = (code) => { $("jamcode").value = code; $("join").onsubmit({
 $("joinroom").onclick(); go("123456"); out.asking = last();
 sockets.at(-1).close(); out.refused = last();
 go("123456"); sockets.at(-1).open(); for (const f of [...timers.values()]) f(); out.silent = [...last(), sockets.at(-1).sent.at(-1)];
-go("123456"); sockets.at(-1).open(); sockets.at(-1).says({type: "host", name: "Ben"}); out.host = [$("jamgo").textContent, timers.size, $("jamgo").disabled];
+go("123456"); sockets.at(-1).open(); sockets.at(-1).says({type: "host", name: "Ben"}); out.host = [$("jamtitle").textContent, $("joining").open, timers.size, $("jamjust").disabled]; $("jamnot").onclick(); out.not = [$("joining").open, $("join").hidden, sockets.at(-1).sent.includes("join")];
 go("123456"); const ws = sockets.at(-1); $("jamcancel").onclick(); ws.says({type: "in", host: "Ben", rejoin: "x"});
 out.cancelled = [ws.sent.at(-1), shown.at(-1), kv.jam ?? null, $("joinroom").hidden, timers.size];
 $("joinroom").onclick(); go("123456"); sockets.at(-1).open(); sockets.at(-1).says({type: "denied"}); out.denied = [...last(), kv.token ?? null, $("join").hidden, $("joinroom").hidden, $("leave").hidden];
@@ -214,7 +214,7 @@ class RoomPage(unittest.TestCase):
         o, lost = json.loads(r.stdout), "Couldn't reach Lotus. Check your connection and try again."
         self.assertEqual(o["asking"], ["Checking the code…", True])
         self.assertEqual((o["refused"], o["silent"]), ([lost, False], [lost, False, "leave"]))   # the socket closed; no answer came
-        self.assertEqual(o["host"], ["Join", 0, False])
+        self.assertEqual(o["host"], ["Join Ben’s room?", True, 0, False]); self.assertEqual(o["not"], [False, False, False])      # Not now: back to the code, and nothing joined
         self.assertEqual(o["cancelled"], ["leave", "own room", None, False, 0])         # an answer after Cancel does nothing
         self.assertEqual(o["denied"], ["pairing: Connect it to your own Lotus first, then tap Join a room.", False, None, True, False, True])
 

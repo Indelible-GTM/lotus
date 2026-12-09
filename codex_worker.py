@@ -123,8 +123,13 @@ def configure(apps=None, h=None, model=None, force=False):
     """Writes the workers' config.toml from the account's apps (listed now if not given; force asks ChatGPT again rather
     than Codex's cache, which an app connected a minute ago needs). Returns allowed()."""
     h = h or home()
-    if apps is None: apps = list_apps(h, force=force)
     prev = configured(h)
+    if apps is None:
+        with _listing(h):
+            began = time.time()
+            print(f"codex_worker: asking ChatGPT for the account's apps{' (the first time)' if prev is None else ''}", file=sys.stderr, flush=True)
+            apps = list_apps(h, force=force)
+            print(f"codex_worker: ChatGPT listed {sum(1 for a in apps if a.get('isAccessible'))} connected apps in {time.time() - began:.0f} s", file=sys.stderr, flush=True)
     if prev and prev.get("apps") and not any(a.get("isAccessible") for a in apps):   # as claude_worker.configure: keep the last good list
         print("codex_worker: the listing found none of the account's apps; keeping the last one", file=sys.stderr, flush=True)
         with open(os.path.join(h, "lotus-apps.json"), "w") as f: json.dump({**prev, "at": time.time()}, f, indent=1)   # dated now
@@ -162,6 +167,47 @@ def find_app(name, h=None, seconds=90):
     hit = lambda page: next((a for a in page if (a.get("name") or "").strip().casefold() == want), None)
     found = hit(list_apps(h, stop=hit, seconds=seconds))
     return {k: found.get(k) for k in ("id", "name", "installUrl")} if found else None
+
+
+LISTING_MAX_S = 600   # a listing marker older than this is one a restart cut short (a listing takes 3 s to a minute or two)
+
+
+def _boot():
+    """This boot of the machine, so a marker from before a restart isn't taken for a process that has its pid now."""
+    try:
+        with open("/proc/sys/kernel/random/boot_id") as f: return f.read().strip()
+    except OSError: return ""   # a Mac: the age alone
+
+
+@contextlib.contextmanager
+def _listing(h):
+    """Marks a listing under way in h, for other processes (listing()): one file per process, gone when it ends."""
+    os.makedirs(h, exist_ok=True)
+    path = os.path.join(h, f"lotus-apps.listing.{os.getpid()}.{secrets.token_hex(4)}")   # two in one process: one each
+    with open(path, "w") as f: f.write(_boot())
+    try: yield
+    finally:
+        with contextlib.suppress(OSError): os.remove(path)
+
+
+def listing(h=None):
+    """Whether some process is asking ChatGPT for the account's apps now (the brain's, codex_brain.codex_home, is otherwise
+    unseen by the service). A marker left by a process that's gone doesn't count: a dead pid, an earlier boot, too old."""
+    h = h or home()
+    try: names = os.listdir(h)
+    except OSError: return False
+    boot = _boot()
+    for n in names:
+        if not n.startswith("lotus-apps.listing."): continue
+        path, pid = os.path.join(h, n), n.split(".")[2]
+        try:
+            with open(path) as f: same = f.read().strip() == boot
+            live = pid.isdigit() and int(pid) > 1 and same and time.time() - os.path.getmtime(path) < LISTING_MAX_S
+            if live: os.kill(int(pid), 0); return True
+        except PermissionError: return True   # someone else's process, alive
+        except (OSError, ValueError): pass
+        with contextlib.suppress(OSError): os.remove(path)
+    return False
 
 
 def configured(h=None):
@@ -327,6 +373,24 @@ class Rpc:
 # ---------------------------------------------------------------- a worker
 
 EFFORTS = ("low", "medium", "high")
+# The worker models the brain may pick (delegate's "model"). Sol is the default: LOTUS_CODEX_WORKER_MODEL if set, else the
+# account's own default (gpt-6.2-sol on the accounts seen). Astra costs about 4x the credits per token and scores about the
+# same on everyday work: for hard, open-ended jobs only, only where the account offers it (model/list), and never over a
+# model LOTUS_CODEX_WORKER_MODEL pins.
+MODELS = {"sol": None, "astra": "gpt-6.2-astra"}
+
+
+def choice(effort, model=None, offered=()):
+    """The brain's pick as FollowUps keeps and logs a worker's "model": "high", or "astra high" when Astra will really run."""
+    e = effort if effort in EFFORTS else "medium"
+    m = MODELS.get(model) if isinstance(model, str) else None
+    return f"{model} {e}" if m and m in offered and not os.environ.get("LOTUS_CODEX_WORKER_MODEL") else e
+
+
+def chosen(pick):
+    """choice() back as (effort, the model id for run: None for the account's default)."""
+    *name, effort = str(pick or "").split() or ["medium"]
+    return (effort if effort in EFFORTS else "medium"), (MODELS.get(name[0]) if name else None) or os.environ.get("LOTUS_CODEX_WORKER_MODEL")
 # Streamed as they're written, and whole again when they end: a worker's are only read whole, so each piece would be work
 # for the loop the room's speech runs in.
 UNREAD = ("item/agentMessage/delta", "item/plan/delta", "item/reasoning/textDelta", "item/reasoning/summaryTextDelta",

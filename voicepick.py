@@ -5,9 +5,9 @@ with no restart.
     data/voice.json          {"free": "jane", "own": null} or {"free": null, "own": "joseph"}   what they picked; neither: OURS[0]
     data/voice-status.json   {"why": "month", "at": epoch}   why Lotus's own voice last failed; gone once it works
 
-Lotus's own voices (OURS) are made through Lotus ID on its own account (tts.Lotus), so only a hosted Lotus has
-them, and they're all it has to pick from. The free ones are Pocket TTS's, made on this machine: the ones to pick from on any other Lotus, and
-on a hosted one only what stands in when its own can't speak (tts.Hosted).
+Lotus's own voices (OURS) are made through Lotus ID (tts.Lotus), so only a hosted Lotus has
+them. The free ones are Pocket TTS's, made on self-hosted machines. Hosted playback uses the Lotus ID voice, or LOTUS_TTS
+if configured. The free voice returned by chosen() is unused by hosted playback.
 
 Standard library only: signin.py runs beside Lotus on a 2 GB machine, and needn't load numpy for this.
 """
@@ -19,7 +19,7 @@ FILE, STATUS = (os.path.join(HERE, "data", f) for f in ("voice.json", "voice-sta
 DEFAULT = "alba"   # where there are only the free ones
 
 # Pocket's English voices that may be used commercially (THIRD_PARTY_NOTICES.md; "jean" may not), the best in the Dec 5
-# reading test, and Alba. cloud/Dockerfile bakes these in. What each is like: its measured pitch, and that test.
+# reading test, and Alba. What each is like: its measured pitch, and that test.
 FREE = [
     {"id": "alba", "name": "Alba", "about": "Low.", "pocket": "alba"},
     {"id": "jane", "name": "Jane", "about": "High. The clearest in our reading test.", "pocket": "jane"},
@@ -35,7 +35,7 @@ OURS = [
 ]
 BY_ID = {v["id"]: v for v in OURS + FREE}
 
-# Why Lotus's own voice didn't speak, for the account page, which adds which voice speaks meanwhile
+# Why Lotus's own voice didn't speak, for the account page, which adds what happens meanwhile (a free voice, or the room page)
 WHY = {
     "month": "Lotus has used up this voice for the month. It comes back on the 1st.",
     "off": "This voice isn't available right now.",
@@ -95,9 +95,10 @@ def note(reason):
 
 
 def view():
-    """What the pages show. `free`: the one that speaks when `current` can't. `picked`: they chose a voice themselves, so setup needn't ask."""
+    """What the pages show. `free`: the one that speaks when `current` can't, None on a hosted Lotus (no Pocket: what it says shows
+    on the room page instead). `picked`: they chose a voice themselves, so setup needn't ask."""
     free, own, at = chosen()
     s = _read(STATUS) if own else {}
     return {"voices": [{"id": v["id"], "name": v["name"], "about": v["about"]} for v in _offered(at)],
-            "current": (own or free)["id"], "free": free["id"], "picked": _picked(at) is not None,
+            "current": (own or free)["id"], "free": None if keys.hosted() else free["id"], "picked": _picked(at) is not None,
             "problem": {"words": WHY[s["why"]], "at": s.get("at")} if s.get("why") in WHY else None}

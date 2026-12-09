@@ -63,8 +63,25 @@ class ConversationNaming(Temp):
         g.assign(CONV, self.v("theo"), 3.0, partner="Theo")
         self.assertIsNone(g.assign(CONV, self.v("maya"), 2.0))          # still Unknown: log only
         self.assertEqual(g.would, "Maya")
-        self.assertEqual(g.assign(CONV, self.v("ana"), 2.0), "Guest 1")  # the next line starts clean
+        self.assertIsNone(g.assign(CONV, self.v("ana"), 2.0))            # the next line starts clean
         self.assertIsNone(g.would)
+
+    def test_a_visit_that_ends_mid_conversation(self):
+        """Half an hour of only partners talking: the guests' voices go, the partner's doesn't, and new guests can come."""
+        g = self.guests(most=1)
+        for w, p in (("maya", "Maya"), ("ana", None), ("ana", None)): g.assign(CONV, self.v(w), 3.0, partner=p)
+        g.expire(time.time() + speaker.GUEST_VISIT_S + 1)
+        self.assertIsNone(g.assign(CONV, self.v("maya"), 3.0, partner="Maya"))   # no crash on its emptied voice
+        self.assertIsNone(g.assign(CONV, self.v("bo"), 2.0))
+        self.assertEqual(g.assign(CONV, self.v("bo"), 2.0), "Guest 2")            # the gone guest doesn't fill the cap
+
+    def test_partners_alone_never_end_a_visit_or_lose_their_voice(self):
+        """Only a guest's voice counts toward a visit: a partner's own voice lasts its conversation, whatever the clock says."""
+        g = self.guests(); visit = g.visit
+        for _ in range(3): g.assign(CONV, self.v("maya"), 3.0, partner="Maya")
+        g.expire(time.time() + speaker.GUEST_VISIT_S + 1)
+        self.assertEqual(g.visit, visit)
+        self.assertIsNone(g.assign(CONV, self.v("maya"), 2.0)); self.assertEqual(g.would, "Maya")
 
     def test_not_without_a_clear_margin(self):
         g = self.guests()
@@ -98,45 +115,96 @@ class ConversationNaming(Temp):
 
 
 class Clustering(Temp):
+    def test_one_stray_line_spends_no_number(self):
+        g = self.guests(start=7)
+        self.assertIsNone(g.assign(CONV, self.v("stray"), 2.0))
+        self.assertEqual((g.labels(), g.n), ([], 7))
+
+    def test_a_stray_doesnt_spend_the_first_label(self):
+        g = self.guests()
+        for who in ("stray", "ana"): self.assertIsNone(g.assign(CONV, self.v(who), 2.0))
+        self.assertEqual(g.assign(CONV, self.v("ana"), 2.0), "Guest 1")
+        self.assertEqual((g.labels(), g.voices[0]["lines"]), (["Guest 1"], 2))
+
     def test_two_guests_get_stable_labels(self):
         g = self.guests()
         said = [g.assign(CONV, self.v(w), 2.0) for w in ["ana", "bo", "ana", "bo", "bo", "ana", "ana"]]
-        self.assertEqual(said, ["Guest 1", "Guest 2", "Guest 1", "Guest 2", "Guest 2", "Guest 1", "Guest 1"])
+        self.assertEqual(said, [None, None, "Guest 1", "Guest 2", "Guest 2", "Guest 1", "Guest 1"])
         self.assertEqual(g.labels(), ["Guest 1", "Guest 2"])
 
     def test_a_short_line_stays_unknown(self):
         g = self.guests()
         self.assertIsNone(g.assign(CONV, self.v("ana"), 1.0))          # too short to found a voice on
+        self.assertIsNone(g.assign(CONV, self.v("ana"), 2.0))
         self.assertEqual(g.assign(CONV, self.v("ana"), 2.0), "Guest 1")
         self.assertIsNone(g.assign(CONV, self.v("ana"), 1.0))          # or to join one: too often the wrong one
-        self.assertEqual(g.voices[0]["lines"], 1)                       # and it doesn't move a centroid
+        self.assertEqual(g.voices[0]["lines"], 2)                       # and it doesn't move a centroid
 
     def test_a_partners_missed_line_stays_unknown(self):
         g = self.guests()
         self.assertIsNone(g.assign(CONV, self.v("maya"), 3.0, partner="Maya"))   # named: Maya's own voice in this room
         self.assertIsNone(g.assign(CONV, self.v("maya"), 2.0))                   # left Unknown by the bar: still Maya's voice
+        self.assertIsNone(g.assign(CONV, self.v("ana"), 2.0))
+        self.assertIsNone(g.assign(CONV, self.v("maya"), 2.0))
         self.assertEqual(g.assign(CONV, self.v("ana"), 2.0), "Guest 1")
         self.assertEqual(g.labels(), ["Guest 1"])
+        self.assertEqual(g.summary(CONV)["pending"], 0)
 
     def test_a_line_near_the_bar_starts_no_guest(self):
         g = self.guests()
         self.assertIsNone(g.assign(CONV, self.v("lena"), 2.0, value=0.65))
+        self.assertIsNone(g.assign(CONV, self.v("ana"), 2.0, value=0.3))
+        self.assertIsNone(g.assign(CONV, self.v("ana"), 2.0, value=0.65))      # nor confirms a candidate
         self.assertEqual(g.assign(CONV, self.v("ana"), 2.0, value=0.3), "Guest 1")
         self.assertIsNone(g.assign(CONV, self.v("ana"), 2.0, value=0.65))      # nor joins one: it may be a partner
         g.name("Guest 1", "Priya")
         self.assertEqual(g.assign(CONV, self.v("ana"), 2.0, value=0.65), "Priya")   # a voice given a name keeps it
 
-    def test_each_conversation_starts_over_and_the_numbers_run_on(self):
+    def test_a_guest_stays_the_same_guest_across_a_lull(self):
+        """A conversation ends at 2 minutes of quiet; the visit doesn't: Ana is still Guest 1 after it. A pending line isn't
+        carried over: its label couldn't reach the last conversation's transcript, so Cy needs two lines in this one."""
+        g = self.guests()
+        for w in ("ana", "ana", "cy"): g.assign(CONV, self.v(w), 2.0)
+        self.assertEqual(g.assign(CONV2, self.v("ana"), 2.0), "Guest 1")
+        self.assertIsNone(g.assign(CONV2, self.v("cy"), 2.0))
+        self.assertEqual(g.assign(CONV2, self.v("cy"), 2.0), "Guest 2")
+        self.assertEqual(g.summary(CONV2)["labels"], {"Guest 1": 1, "Guest 2": 2})   # this conversation's lines
+        visit = g.visit
+        g.expire(time.time() + speaker.GUEST_VISIT_S - 60); self.assertEqual(g.visit, visit)
+        g.expire(time.time() + speaker.GUEST_VISIT_S + 1); self.assertEqual(g.visit, visit + 1)
+        self.assertTrue(all(v["sum"] is None for v in g.voices))
+
+    def test_each_visit_starts_over_and_the_numbers_run_on(self):
         """Lotus's session is the whole day: a second "Guest 1" two hours later would read as the first one back."""
         g = self.guests()
-        g.assign(CONV, self.v("ana"), 2.0); g.assign(CONV, self.v("bo"), 2.0)
-        self.assertEqual(g.assign(CONV2, self.v("bo"), 2.0), "Guest 3")   # the same voice, a new conversation: a new guest
+        for w in ("ana", "ana", "bo", "bo", "cy"): g.assign(CONV, self.v(w), 2.0)
+        visit = g.visit; g.end(); self.assertEqual(g.visit, visit + 1)   # half an hour with no unknown voice (listen.py: due)
+        self.assertIsNone(g.assign(CONV2, self.v("bo"), 2.0))
+        self.assertEqual(g.assign(CONV2, self.v("bo"), 2.0), "Guest 3")   # the same voice, a new visit: a new guest
         self.assertEqual(g.labels(), ["Guest 3"])                         # and nothing is left of the last one's voices
+        self.assertIsNone(g.assign(CONV2, self.v("cy"), 2.0))              # nor of its candidates
+        self.assertIsNone(g.assign(CONV2, self.v("ana"), 2.0))
         self.assertEqual(g.assign(CONV2, self.v("ana"), 2.0), "Guest 4")
 
     def test_at_most_so_many_guests(self):
         g = self.guests(most=2)
-        self.assertEqual([g.assign(CONV, self.v(w), 2.0) for w in ["a", "b", "c", "a"]], ["Guest 1", "Guest 2", None, "Guest 1"])
+        self.assertEqual([g.assign(CONV, self.v(w), 2.0) for w in ("a", "a", "b", "b", "c", "c", "a")],
+                         [None, "Guest 1", None, "Guest 2", None, None, "Guest 1"])
+
+    def test_oldest_candidate_is_dropped(self):
+        g = self.guests(most=2)
+        for who in ("ana", "bo", "cy", "ana"): self.assertIsNone(g.assign(CONV, self.v(who), 2.0))
+        self.assertEqual(g.assign(CONV, self.v("cy"), 2.0), "Guest 1")
+        self.assertEqual(g.summary(CONV)["pending"], 3)
+
+    def test_agreement_can_be_tuned(self):
+        with mock.patch.object(speaker, "GUEST_AGREE", 1): g = self.guests()
+        self.assertEqual(g.assign(CONV, self.v("ana"), 2.0), "Guest 1")
+        self.assertEqual(g.new, {"voice": None, "pending": None, "partner": None})
+        g = self.guests(agree=3)
+        for ref in (1, 2): self.assertIsNone(g.assign(CONV, self.v("bo"), 2.0, ref=ref))
+        self.assertEqual(g.assign(CONV, self.v("bo"), 2.0, ref=3), "Guest 1")
+        self.assertEqual((g.from_lines, g.voices[0]["lines"]), ([1, 2], 3))
 
     def test_no_vectors_no_label(self):
         self.assertIsNone(self.guests().assign(CONV, None, 2.0))
@@ -153,7 +221,10 @@ class Naming(Temp):
         self.assertEqual(g.assign(CONV, self.v("ana"), 2.0), "Priya Shah")
         self.assertEqual(g.assign(CONV, self.v("bo"), 2.0), "Guest 2")
         self.assertFalse(os.path.exists(self.path))                    # nothing stored
-        self.assertEqual(g.assign(CONV2, self.v("ana"), 2.0), "Guest 3")  # and the next conversation doesn't know her
+        self.assertEqual(g.assign(CONV2, self.v("ana"), 2.0), "Priya Shah")   # the next conversation of the visit knows her
+        g.end()
+        self.assertIsNone(g.assign(CONV2, self.v("ana"), 2.0))
+        self.assertEqual(g.assign(CONV2, self.v("ana"), 2.0), "Guest 3")  # and the next visit doesn't
 
     def test_what_it_refuses(self):
         g = self.guests(); self.heard(g)
@@ -165,6 +236,7 @@ class Naming(Temp):
 
     def test_the_numbers_go_on_from_where_a_restart_left_them(self):
         g = self.guests(start=7)
+        self.assertIsNone(g.assign(CONV, self.v("ana"), 2.0))
         self.assertEqual(g.assign(CONV, self.v("ana"), 2.0), "Guest 8")
 
 
@@ -292,7 +364,7 @@ class Tool(Temp):
         r = room(); r.session, r.event, r.guests = mock.Mock(), mock.Mock(), self.guests()
         r.name_speaker = lambda *a, **k: listener.Room.name_speaker(r, *a, **k)
         for _ in range(4): r.guests.assign(CONV, self.v("ana"), 2.0)
-        r.guests.assign(CONV, self.v("bo"), 2.0)
+        for _ in range(2): r.guests.assign(CONV, self.v("bo"), 2.0)
         t = object.__new__(visits.Team); t.room, t.guests = r, {}
         return t, r
 
@@ -320,23 +392,33 @@ class Tool(Temp):
 
 class Ears(Temp):
     """listen.Listener.line: the label goes beside `who`, which stays None."""
-    def test_line_carries_the_label(self):
+    def test_two_lines_confirm_a_guest_in_the_log_and_transcript(self):
         import listen
         lis = object.__new__(listen.Listener)
         lis.t0, lis.n, lis.last_end, lis.conv, lis.t_heard = datetime.datetime(2026, 11, 5, 14), 0, None, None, time.time()
         lis.said, got, level = collections.deque(maxlen=6), [], [None]
         lis.room = mock.Mock(mute_level=lambda: level[0], line=got.append, names_lotus=lambda l: False)
         lis.guests = self.guests()
-        with mock.patch.object(listen, "HERE", self.dir.name):
+        lis.queued = []
+        with mock.patch.object(listen, "HERE", self.dir.name), mock.patch.object(store, "HERE", self.dir.name):
             os.makedirs(os.path.join(self.dir.name, "logs"))
-            for _ in range(2):
-                lis.line(0, {"id": {"top": 0.2, "value": 0.3, "emb": self.v("ana")}, "who": None, "text": "Hi.", "start": 0, "end": 32000})
+            first, second = self.v("ana"), self.v("ana")
+            lis.line(0, {"id": {"emb": first}, "who": None, "text": "Hi.", "start": 0, "end": 32000})
+            lis.line(48000, {"id": {"emb": second}, "who": None, "text": "How are you?", "start": 0, "end": 32000})
+            lis.line(96000, {"id": {"emb": self.v("stray")}, "who": None, "text": "Hello.", "start": 0, "end": 32000})
+            lis.line(144000, {"id": {}, "who": None, "text": "Oh.", "start": 0, "end": 8000})
             level[0] = "recording"
-            lis.line(0, {"id": {"top": 0.2, "value": 0.3, "emb": self.v("bo")}, "who": None, "text": "Hey.", "start": 0, "end": 32000})
+            lis.line(192000, {"id": {"emb": self.v("bo")}, "who": None, "text": "Hey.", "start": 0, "end": 32000})
+            lis.close(); lis.close()
             with open(os.path.join(self.dir.name, "logs", "lines-20261105.jsonl")) as f: written = [json.loads(l) for l in f]
-        self.assertEqual([(l["who"], l.get("guest")) for l in got], [(None, "Guest 1"), (None, "Guest 1"), (None, None)])
-        self.assertEqual([l["guest"] for l in written], ["Guest 1", "Guest 1"])
-        self.assertNotIn("emb", written[0]); self.assertNotIn("was", written[0])
+            self.assertEqual([(l["who"], l.get("guest")) for l in got], [(None, None), (None, "Guest 1"), (None, None), (None, None), (None, None)])
+            _, utts = store.rows({"conversation": CONV})
+            self.assertEqual([u["speaker_name"] for u in utts], ["Guest 1", "Guest 1", "Unknown", "Unknown"])
+            with open(os.path.join(self.dir.name, "logs", f"listener-{listener.day():%Y%m%d}.jsonl")) as f: events = [json.loads(l) for l in f]
+        self.assertEqual([l.get("guest_new") for l in written], [None, {"voice": None, "pending": round(lis.guests.score(second, first), 3), "partner": None}, None, None])
+        self.assertTrue(all("emb" not in l for l in written))
+        self.assertEqual(len(events), 1); events[0].pop("at")
+        self.assertEqual(events[0], {"kind": "guests", "conv": CONV, "labels": {"Guest 1": 2}, "pending": 1, "short": 1})
 
     def test_conversation_naming_is_logged_not_used(self):
         """A partner's missed line on their own conversation voice: conv_who in the lines log, `who` still None."""
@@ -427,9 +509,13 @@ class Privacy(Temp):
             r = g.name("Guest 1", "Priya", remember=True, consent="yes, remember me")       # as listener.py asked until Dec 7
         self.assertEqual((r["name"], r["remembered"]), ("Priya", False))
         self.assertIn("Guest 1 is Priya", r["error"]); self.assertIn("at lotus.example", r["error"]); self.assertIn("account", r["error"])
-        self.assertEqual(g.assign(CONV, self.v("ana"), 2.0), "Priya")                        # still named for this conversation
-        self.assertEqual(g.assign(CONV2, self.v("ana"), 2.0), "Guest 2")                     # a guest again in the next
-        self.assertEqual(self.guests().assign(CONV2, self.v("ana"), 2.0), "Guest 1")         # and after a restart
+        self.assertEqual(g.assign(CONV, self.v("ana"), 2.0), "Priya")                        # still named while she's here
+        g.end()
+        self.assertIsNone(g.assign(CONV2, self.v("ana"), 2.0))
+        self.assertEqual(g.assign(CONV2, self.v("ana"), 2.0), "Guest 2")                     # a guest again in the next visit
+        g = self.guests()
+        self.assertIsNone(g.assign(CONV2, self.v("ana"), 2.0))                               # and after a restart
+        self.assertEqual(g.assign(CONV2, self.v("ana"), 2.0), "Guest 1")
         self.assertEqual(os.listdir(speaker.SPK), [])
 
     def saved(self):
@@ -440,7 +526,9 @@ class Privacy(Temp):
     def test_a_voice_saved_before_is_not_matched_and_not_deleted(self):
         self.saved()
         with open(self.path, "rb") as f: was = f.read()
-        self.assertEqual(self.guests().assign(CONV, self.v("ana", 0.1), 3.0), "Guest 1")
+        g = self.guests()
+        self.assertIsNone(g.assign(CONV, self.v("ana", 0.1), 3.0))
+        self.assertEqual(g.assign(CONV, self.v("ana", 0.1), 3.0), "Guest 1")
         with open(self.path, "rb") as f: self.assertEqual(f.read(), was)
 
     def test_the_exact_spelling_is_deleted_first(self):
@@ -459,18 +547,23 @@ class Privacy(Temp):
 
     def test_vectors_go_when_the_conversation_ends(self):
         g = self.guests()
-        for _ in range(3): g.assign(CONV, self.v("ana"), 2.0)
+        for w in ("ana", "ana", "ana", "bo"): g.assign(CONV, self.v(w), 2.0)
         g.end()
         self.assertTrue(all(v["sum"] is None for v in g.voices))
+        self.assertEqual(g.pending, [])
         self.assertEqual(g.labels(), ["Guest 1"])                          # the label stays, for wrap-up naming
         self.assertEqual(g.name("Guest 1", "Priya")["name"], "Priya")
-        self.assertEqual(g.assign(CONV, self.v("ana"), 2.0), "Guest 2")    # a late line can't join a dropped voice
+        self.assertIsNone(g.assign(CONV, self.v("ana"), 2.0))             # a late line can't join a dropped voice
+        self.assertEqual(g.assign(CONV, self.v("ana"), 2.0), "Guest 2")
 
-    def test_listen_ends_guests_with_the_conversation_and_never_logs_vectors(self):
+    def test_listen_keeps_guests_for_the_visit_and_never_logs_vectors(self):
         import listen
         lis = listen.Listener.__new__(listen.Listener)
         lis.guests = self.guests(); lis.said = []; lis.queued = []; lis.last_end = 1; lis.conv = CONV
         lis.room = mock.Mock(); lis.hand_over = lambda wait=False: None; lis.clock = lambda n: __import__("datetime").datetime(2026, 12, 3, 14)
         for _ in range(2): lis.guests.assign(CONV, self.v("ana"), 2.0)
-        listen.Listener.close(lis)
-        self.assertTrue(all(v["sum"] is None for v in lis.guests.voices))
+        with mock.patch.object(listen, "HERE", self.dir.name): listen.Listener.close(lis)
+        self.assertTrue(all(v["sum"] is not None for v in lis.guests.voices))   # a lull isn't the end of the visit
+        lis.guests.heard_at -= speaker.GUEST_VISIT_S; lis.last_end = 1
+        with mock.patch.object(listen, "HERE", self.dir.name): listen.Listener.close(lis)
+        self.assertTrue(all(v["sum"] is None for v in lis.guests.voices))       # half an hour with no unknown voice is

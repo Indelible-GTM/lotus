@@ -306,7 +306,7 @@ class WorkerWritable(Tmp):
 
     def test_a_feature_request_goes_through_signin(self):
         """A hosted worker can't read the device token: `lotus request` asks signin.py, which passes on only that."""
-        d = tempfile.mkdtemp(dir="/tmp"); self.addCleanup(shutil.rmtree, d); sock = os.path.join(d, "ask"); seen = []
+        d = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, d); sock = os.path.join(d, "ask"); seen = []
         def root(method, path, body=None): seen.append((method, path, body)); return 200, {"id": "12345678-x", "requests": []}
         with mock.patch.dict(os.environ, {"LOTUS_ASK": sock}):
             with mock.patch.object(screen, "lotus_id", root):

@@ -6,9 +6,11 @@ All notable changes to Lotus are listed here. The format follows [Keep a Changel
 
 ### Added
 
+- Teams: make one or join one on your People page, and everyone in it can ask their own Lotus about the work any of you talked about near a Lotus (off unless `LOTUS_TEAMS=1`).
 - What Lotus shows you is on a card under its words on the room page: text you can copy, steps, or a link.
 - When a job ends with a link, the link opens on the room page by itself. The day's finished jobs are a list: ask Lotus for it, or tap the yellow light.
-- Give Lotus a link on the room page: drop it, paste it, or tap the paperclip on a phone. Then say what you want, or tap **Summarize it** or **Keep for later**.
+- The room page says who is here with you, as far as Lotus knows. Tap the blue light for the list.
+- Give Lotus a link on the room page: drop it, paste it, or tap the yellow light, then **Give Lotus a link**. Then say what you want, or tap **Summarize it** or **Keep for later**.
 - Invite Lotus to a meeting you organise without sharing your calendar: your own Lotus checks the calendar you connected to ChatGPT or Claude, and your Lotus page asks you when it can't tell.
 - Adding someone by voice ("Lotus, add Ana"): the owner checks the address on their Lotus page and sends the invite from there.
 - Copies: someone in a room on another person's Lotus, when the two have added each other or are in the same team, gets the text of the parts they were there for on their own Lotus, once they've agreed to the new voice terms.
@@ -20,9 +22,13 @@ All notable changes to Lotus are listed here. The format follows [Keep a Changel
 
 ### Changed
 
+- Hosted Lotus uses Lotus ID speech or the configured `LOTUS_TTS` provider, removing the memory used by Pocket TTS in both the listener and calls.
 - On a call, a name alone no longer makes anyone you: Lotus goes by your voice, or your tap on **That's me** on your Lotus page. Until then whoever uses your name is a guest.
 - On a call, HTML in what Lotus shows on its screen appears as text.
 - **Join a room** is a full-size button on the room page until the device's own room is live.
+- Your tools: each app you can switch has **Off** and **On** side by side.
+- After a new voiceprint, the room's welcome back stays until you unmute.
+- Setting up on a phone, the tools step fits on one screen more often.
 - Lotus sees how well the voice matched on named lines too, to help it notice a video or someone else under your name.
 
 ### Fixed

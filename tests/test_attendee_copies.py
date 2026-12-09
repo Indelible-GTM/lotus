@@ -473,6 +473,20 @@ class Sending(unittest.TestCase):
         with mock.patch.object(attendees.time, "time", lambda: day): self.turn(day)
         self.assertEqual([[e["text"] for e in es] for _, _, es in self.sent], [[PART[-1]["text"]]])
 
+    def test_the_teams_lines_too_old_or_too_long_to_send_leave_them_their_own_part(self):
+        day = attendees.said_at(attendees.wire(ROOM, PART)) + attendees.KEEP_S + 1
+        for how in (mock.patch.object(attendees.time, "time", lambda: day), mock.patch.object(attendees, "MAX_COPY", len(json.dumps(attendees.wire(ROOM, PART))) - 1)):
+            with self.subTest(how.attribute), how:
+                self.sent.clear(); attendees.send(ROOM, {THEO: PART[-1:]})   # waiting already, when the team's come
+                self.assertFalse(attendees.send(ROOM, {THEO: PART, LENA: PART}, team=True, own={THEO: PART[-1:], LENA: []}))
+                self.assertEqual(self.waiting(), [THEO]); self.turn(attendees.time.time())
+                self.assertEqual([(p, [e["text"] for e in es]) for p, _, es in self.sent], [(THEO, [PART[-1]["text"]])])   # post takes no `team`: it goes as an ordinary copy
+
+    def test_an_own_part_without_words_leaves_the_others_theirs(self):
+        with mock.patch.object(attendees, "MAX_COPY", len(json.dumps(attendees.wire(ROOM, PART))) - 1):
+            attendees.send(ROOM, {THEO: PART, LENA: PART[-1:]}, team=True, own={THEO: [{**PART[0], "text": " "}], LENA: []})
+            self.assertEqual(self.waiting(), [LENA])
+
     def test_someone_no_longer_in_the_team_gets_the_part_they_were_there_for(self):
         sent = []
         def lotus_id(method, path, body=None, timeout=20): return 200, {"to": [] if body.get("team") else body["people"]}

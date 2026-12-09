@@ -729,6 +729,7 @@ class Team:
         self.asks = collections.deque(maxlen=20)   # requests to this Lotus, from any room, for dedupe
         self.local = None      # this room's own request held for a better-heard copy (dedupe), and its hold's end
         self.guests = {}       # person id: name, in this room through its code and not a teammate (docs/room.md, "Joining a room")
+        self.inside = {}       # person id: name, everyone in this room through its code, teammates too (here)
         self.asked = []        # entries for this machine's own Lotus whoever's they are: they called it by name, or went on with its person's exchange
         self.exchange = None, 0.0   # the conversation its person was last talking to it in, and when
         self.gone = {}         # person id: when they said goodbye on a line no voiceprint named, most likely theirs
@@ -910,6 +911,24 @@ class Team:
         ok = m["kind"] == presence.LINE and 0 <= at - m["at"] <= presence.NEAR_S and not s.bye and self.gone.get(person, 0) < m["at"]
         return s.mark if ok else None
 
+    def here(self, now):
+        """Who is in the room with this machine's person, for their own page: {"people": [{"name", "at", "code"}], "alone"}. Someone in
+        through the code, until they leave ("at": when they joined, if it's known), and whoever a voiceprint named lately. `alone`: only its
+        own person was, so a room where nobody has spoken, or a voice it doesn't know has (Room.others_at), is neither. Without a voiceprint
+        of theirs every voice counts as its person's (own), so it can't tell."""
+        import listener
+        es = self.notebook.entries if self.notebook else []
+        came, left = ({e["whose"]: e["at"] for e in es if e["kind"] == k} for k in (presence.CAME, presence.LEFT))
+        near = {e["whose"] for e in es if e["kind"] == presence.LINE and 0 <= now - e["at"] <= presence.NEAR_S}   # lately reads the whole day: only for these
+        out = [{"name": self.name_of(p, n), "at": came.get(p, 0), "code": True} for p, n in self.inside.items()]
+        for n, p in listener.people():
+            if p not in near or p == self.me or p in self.inside or (i := self.lately(p, None, now)) is None: continue
+            if left.get(p, 0) >= es[i]["at"]: continue   # between conversations, which lately doesn't see
+            out.append({"name": n, "at": es[i]["at"], "code": False})
+        alone = (not out and self.me in near and self.me in self.voices_here() and self.lately(self.me, None, now) is not None
+                 and now - self.room.others_at > presence.NEAR_S)
+        return {"people": out, "alone": alone}
+
     def likely(self, ln, entry):
         """The person a line no voiceprint named is most likely from (speaker.likely), if they were lately here; else None."""
         import speaker
@@ -1041,9 +1060,17 @@ class Team:
     async def ask_team(self):
         import attendees
         self.team_now = await asyncio.to_thread(attendees.team)
-        if not self.shared or (kept := await asyncio.to_thread(attendees.kept_talks)) is None: return
-        for conv in [c for c in self.shared if self.kept_by(c, kept)]: self.between_us[conv] = True; self.take_back(conv)   # a teammate's Lotus heard it too, and was asked to keep it
-        self.kept_at = time.time()
+        if self.shared: await self.ask_kept()
+
+    async def ask_kept(self):
+        """Lotus ID's answer about what was kept from the team (attendees.kept_talks), None without one. What went to the team and is in it is
+        taken back, whatever the question was for: a teammate's Lotus heard it too, and was asked to keep it."""
+        import attendees
+        asked = time.time()
+        if (kept := await asyncio.to_thread(attendees.kept_talks)) is None: return None
+        for conv in [c for c in self.shared if self.kept_by(c, kept)]: self.between_us[conv] = True; self.take_back(conv)
+        self.kept_at = max(self.kept_at, asked)   # not when it came: one kept meanwhile may not be in it
+        return kept
 
     async def joined_by(self, at):
         """The team's members, asked now, who were in it at that time: nothing from before they joined, and who left and came back begins again."""
@@ -1135,11 +1162,11 @@ class Team:
         while not gone() and (left := end - time.time()) > 0: await asyncio.sleep(min(left, 30))
         if gone(): return
         now = await self.joined_by(self.entries_of(conv)[0]["at"])
-        kept = await asyncio.to_thread(attendees.kept_talks)
+        kept = await self.ask_kept()
         if kept is None or self.kept_by(conv, kept): return self.room.event("team_share", do="kept", answered=kept is not None)
         if gone() or self.me not in now or len(there & now) < least: return
         own = not {id(e) for e in work} <= {id(e) for e in self.part(self.me, conv)}
-        self.shared[conv], self.kept_at = (team & now, work, own), time.time()
+        self.shared[conv] = team & now, work, own
         self.hand_out(conv, sorted((team & now) - {self.me}))
         if own: await asyncio.to_thread(attendees.save_own, conv, self.said_in(work))
         if own and conv in self.between_us: await asyncio.to_thread(attendees.save_own, conv, [])   # asked for while it was being saved
@@ -1545,6 +1572,7 @@ class Team:
         if not isinstance(pid, str) or pid == self.me: return
         again = bool(msg.get("again")) or pid in self.guests   # the same visit told again: never announced twice
         if pid in self.team_ids(): msg = {**msg, "teammates": True}   # whatever the relay could learn at the join
+        self.inside[pid] = name
         if not msg.get("teammates"): self.guests[pid] = raw
         if self.notebook and not again: self.notebook.join(pid, self.name_of(pid, name), self.room.conv)
         self.room.event("jam_in", person=name, days=msg.get("days"), suggest_team=bool(msg.get("suggest_team")))
@@ -1595,7 +1623,7 @@ class Team:
         pid = msg.get("person")
         name = self.guest_names().get(pid)
         if self.notebook and (name or pid in self.team_ids()): self.notebook.leave(pid, self.name_of(pid, "Someone"), self.room.conv)
-        self.guests.pop(pid, None)
+        self.guests.pop(pid, None); self.inside.pop(pid, None)
         if name is None or pid in self.team_ids(): return   # a teammate's link isn't the code's to close
         v = self.links.pop(pid, None)
         if v is not None:
@@ -1729,12 +1757,14 @@ class Team:
         if t in ("spoken", "acted"): return a.answer(b)
         keep_awake(self.room.logs)
         if t == "turn" and b.get("text"):
-            if a.stay: return a.stay.turn(str(b["text"]), b.get("ask"))   # a room joined by code: a Lotus with nothing of theirs, never this session, sent again or not
+            named = isinstance(b.get("head"), dict) and b["head"].get("named") is True   # that room's voiceprints knew this machine's person (save_routine)
+            if a.stay: return a.stay.turn(str(b["text"]), b.get("ask"), named)   # a room joined by code: a Lotus with nothing of theirs, never this session, sent again or not
             text = a.read(b)
             self.room.event("visit_turn", host=a.host, text=text)   # recall finds the room's lines here (search_today)
             q = b.get("ask") or {}
             ask = {"at": float(q.get("at") or time.time()), "words": words(q.get("text")), "top": float(q.get("top") or 0),
-                   "src": a, "sent": False, "had": [str(t) for t in q.get("had") or []], "again": bool(q.get("again"))}
+                   "src": a, "sent": False, "had": [str(t) for t in q.get("had") or []], "again": bool(q.get("again")),
+                   "named": named}
             if not self.dedupe(ask) and not q.get("again"): return a.send({"t": "dup"})   # sent again: the copy it's like is its own
             hold = DUP_HOLD_S if self.rooms_in_reach() > 1 else 0
             self.queue.append((a, text, ask, time.time() + hold))
@@ -1764,6 +1794,8 @@ class Team:
             if reports: self.room.pending += reports; self.room.wake = True
             return False
         session.to, a.covering = a, a.covering + sum(bool(q[2]) for q in mine)
+        asks = [q[2] for q in mine if q[2]]   # by its newest line, as at home; only reports: nobody's voice asked (Session.owner_asked)
+        session.away_named = time.time() if asks and asks[-1].get("named") else 0.0
         tlog(f"a turn from {a.host}'s room")
         for q in mine:   # sent again: what it had answered is in this turn now, not for later (a turn that never gets here leaves it)
             for t in (q[2] or {}).get("had", ()): a.take(t); self.out.pop((a.person, flat(t)), None); self.keep_out()

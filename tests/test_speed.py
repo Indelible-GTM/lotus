@@ -50,6 +50,20 @@ class Sentences(unittest.TestCase):
         self.assertEqual(listener.sentences("Mostly not, but you need a ladder even for lower shelves, so bring one.")[0],
                          "Mostly not, but you need a ladder even for lower shelves,")
 
+    def test_a_short_tail_stays_with_its_clause(self):
+        # "Priya." on its own was said slowly after a gap (Dec 8): a name after the comma goes in the same piece
+        self.assertEqual(listener.sentences("Still on it, Priya."), ["Still on it, Priya."])
+        self.assertEqual(listener.sentences("Still working on it, Priya."), ["Still working on it, Priya."])
+        self.assertEqual(listener.sentences("Sure thing, Priya. The doc is shared with you now."),
+                         ["Sure thing, Priya.", "The doc is shared with you now."])
+        # streaming: the comma waits for the rest, and still ends the piece once a real clause follows
+        self.assertEqual(listener.sentences("Still on it, Ne")[:-1], [])
+        self.assertEqual(listener.sentences("Give me a second, I'm checking the calendar")[:-1], ["Give me a second,"])
+        # "Dr." doesn't end the sentence after the comma, and a piece past `longest` still ends at its comma
+        self.assertEqual(listener.sentences("Of course I can, Dr. Patel's lab already replied.")[0], "Of course I can,")
+        long = "Yes. " + "word " * 45 + "and more, Priya. Done."
+        self.assertEqual(listener.sentences(long)[1], ("word " * 45 + "and more,").strip())
+
     def test_later_pieces_keep_twenty_characters(self):
         self.assertEqual(listener.sentences("On it. Yes. That one too, later today."), ["On it.", "Yes. That one too, later today."])
 

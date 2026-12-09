@@ -18,11 +18,13 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon-180.png">
+<!-- Bija on black (room/bija/, private like room/design/: the public copy has only the plain ring above), listed last so browsers prefer it -->
+<link rel="icon" href="bija/icon-32.png" type="image/png" sizes="32x32">
+<link rel="apple-touch-icon" href="bija/icon-180.png">
 <!-- The new design (look.js): the site with accounts has these at /static/. Anywhere else they aren't there, and this is the plain page. -->
-<link rel="stylesheet" href="/static/design.css"><link rel="stylesheet" href="/static/fonts.css"><link rel="stylesheet" href="look.css">
+<link rel="stylesheet" href="/static/design.css"><link rel="stylesheet" href="/static/fonts.css"><link rel="stylesheet" href="/static/ask.css"><link rel="stylesheet" href="look.css">
 <script src="/static/design.js"></script>
-<style>[hidden] { display: none !important; }
-  #leave:has(+ #leaving:not([hidden])) { display: none !important; }</style>
+<style>[hidden] { display: none !important; }</style>
 <style id="plain">
   :root { --bg: #0f1115; --fg: #eef0f4; --dim: #8a90a0; --card: #181b22; --line: #262a33;
           --idle: #5b6170; --addressed: #f2f4f8; --work: #6aa7ff; --speaking: #7ee0b0; --muted: #e0a040;
@@ -79,7 +81,7 @@
           border-radius: 12px; padding: 12px 14px; }
   #owed b { display: block; font-size: 14px; color: var(--speaking); margin-bottom: 4px; }
   #owed p { margin: 0; overflow-wrap: anywhere; }
-  #working { color: var(--dim); font-size: 14px; text-align: center; max-width: 340px; overflow-wrap: anywhere; }
+  #working, #withyou { color: var(--dim); font-size: 14px; text-align: center; max-width: 340px; overflow-wrap: anywhere; }
   /* Cards Lotus puts on the screen (screen.py): a key to save, a program's sign-in, a link or a few steps. */
   #cards { width: 100%; display: flex; flex-direction: column; gap: 12px; }
   #cards .card { background: var(--card); border: 1px solid var(--line); border-left: 4px solid var(--work); border-radius: 12px;
@@ -92,15 +94,14 @@
   #cards input { font: inherit; font-size: 16px; padding: 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); }
   #cards .code { font: 600 28px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .12em; text-align: center; }
   #cards .small { font-size: 13px; color: var(--dim); }
-  #cards .top, #givelink .top { display: flex; gap: 10px; align-items: center; font-size: 13px; color: var(--dim); } .cap { flex: 1; } .top .x { padding: 4px 10px; background: none; color: inherit; }
+  #cards .top { display: flex; gap: 10px; align-items: center; font-size: 13px; color: var(--dim); } .cap { flex: 1; } .top .x { padding: 4px 10px; background: none; color: inherit; }
   #cards .logo { display: none; } #cards .acts { display: flex; flex-wrap: wrap; gap: 8px; } #cards .line { display: flex; justify-content: space-between; align-items: center; gap: 10px; } #cards .words p { white-space: pre-line; margin-top: 8px; }
-  #givelink { width: 100%; display: flex; flex-direction: column; gap: 10px; } #givelink input { font: inherit; font-size: 16px; padding: 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); color: var(--fg); }
+  #forlotus { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 10px; } #givelink { width: 100%; display: flex; gap: 10px; } #givelink input { flex: 1; min-width: 0; font: inherit; font-size: 16px; padding: 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); color: var(--fg); }
   #linksays { margin: 0; color: var(--dim); font-size: 14px; }
   #pair, #join { display: flex; flex-direction: column; gap: 12px; width: 100%; }
   #join p { margin: 0; color: var(--dim); text-align: center; }
-  #jamchoice { display: flex; flex-direction: column; gap: 12px; }
-  #jammeans { font-size: 14px; }
-  #jamjust { margin-top: 8px; background: transparent; color: var(--fg); border: 2px solid var(--line); }
+  dialog { max-width: min(420px, calc(100vw - 32px)); border: 1px solid var(--line); border-radius: 16px; background: var(--card); color: var(--fg); }
+  dialog::backdrop { background: #000a; } dialog :is(.ring, .tag, .badge, small) { display: none; } dialog .pills { display: flex; flex-direction: column; gap: 12px; }
   #mine { width: 100%; display: flex; flex-direction: column; gap: 12px; align-items: center; }
   #mine label { display: flex; align-items: center; gap: 12px; min-height: 44px; cursor: pointer; }
   #jobson { appearance: none; flex: none; width: 46px; height: 28px; margin: 0; border-radius: 14px; background: var(--line); position: relative; cursor: pointer; transition: background .15s; }
@@ -139,8 +140,9 @@
   <button class="metal" id="hearing" type="button" data-at="button:jewel-bottom" aria-label="Hearing: sound settings and details" aria-expanded="false"></button>
   <button id="mute" type="button" data-at="button:grille" aria-pressed="false">Mute</button>
   <button id="joinroom" type="button" data-at="button:Join another room">Join a room</button>
+  <button id="leave" type="button" data-at="button:Join another room" hidden>Leave this room</button>
   <button class="metal" id="jobs" type="button" data-at="button:jewel-top" aria-label="What Lotus finished today" aria-expanded="false"></button>
-  <button class="quiet" id="clip" type="button" aria-label="Give Lotus a link" aria-expanded="false" hidden>Give Lotus a link</button>
+  <button class="metal" id="people" type="button" data-at="button:jewel-left" aria-label="Who is here with you" aria-expanded="false"></button>
   <div class="metal" id="dropping" aria-hidden="true"><span>Drop it for Lotus</span></div>
   <!-- Everything else the room can show, one under the other: in the new design, on the card under the main box. -->
   <div id="tray">
@@ -148,13 +150,18 @@
     <button id="take" type="button" hidden>Use this device instead</button>
     <div id="owed" role="status" aria-live="polite" hidden><b></b><p></p></div>
     <div id="working" hidden></div>
-    <form id="givelink" hidden>
-      <div class="top"><span class="cap">Give Lotus a link</span><button class="x" type="button" id="linkno" aria-label="Close">✕</button></div>
-      <input id="linkbox" inputmode="url" autocomplete="off" autocapitalize="off" placeholder="Paste a link" aria-label="A link for Lotus">
-      <button type="submit">Give to Lotus</button>
-    </form>
-    <p id="linksays" role="status" hidden></p>
+    <p id="withyou" hidden></p>
     <div id="cards" hidden></div>
+    <div id="forlotus">
+      <form id="givelink" hidden>
+        <input id="linkbox" inputmode="url" autocomplete="off" autocapitalize="off" placeholder="Paste a link" aria-label="A link for Lotus">
+        <button type="submit">Give</button>
+        <button class="quiet" type="button" id="linkno" aria-label="Cancel">✕</button>
+      </form>
+      <button class="quiet" id="clip" type="button" aria-expanded="false" hidden>Give Lotus a link</button>
+      <span class="metal" id="linkhint">Or drop it on the box</span>
+    </div>
+    <p id="linksays" role="status" hidden></p>
     <!-- In someone else's room (docs/room.md, "Joining a room"): whether their own Lotus may do things there, and what it did. -->
     <section id="mine" hidden>
       <label><input type="checkbox" role="switch" id="jobson"> Let my Lotus do things here</label>
@@ -171,25 +178,37 @@
     <!-- Someone else's room, joined with the code its Lotus says (docs/room.md, "Joining a room"). -->
     <form id="join" hidden>
       <input id="jamcode" inputmode="numeric" autocomplete="off" maxlength="6" placeholder="Room code (6 digits)" aria-label="Room code">
-      <p id="jamwho" hidden></p>
       <button type="submit" id="jamgo">Next</button>
-      <div id="jamchoice" hidden>
-        <button type="button" id="jamyes" aria-describedby="jammeans">Join, and let my Lotus do things</button>
-        <p id="jammeans">Your Lotus can use your tools here until you leave. Only say yes in a room you trust.</p>
-        <button type="button" id="jamjust">Just join</button>
-      </div>
       <button class="quiet" type="button" id="jamcancel">Cancel</button>
     </form>
-    <button id="leave" type="button" hidden>Leave the room</button>
-    <div id="leaving" role="group" aria-labelledby="leavewho" hidden>
-      <b id="leavewho"></b>
-      <p>You go back to your own Lotus.</p>
-      <button type="button" id="leaveyes">Leave room</button>
-      <button type="button" id="stay">Stay</button>
-    </div>
   </div>
 </section>
 </main>
+<!-- Asked before they join a room and before they leave one. Buttons, not a form that submits: the keyboard's Go chooses nothing. -->
+<dialog id="joining" aria-labelledby="jamtitle" aria-describedby="jamwho">
+  <form>
+    <p class="tag">Join room</p><button class="ring" type="button" aria-label="Not now"></button>
+    <i class="badge" id="jambadge" aria-hidden="true"></i>
+    <h2 id="jamtitle"></h2>
+    <p id="jamwho"></p>
+    <p class="meta" id="jammeta"></p>
+    <p id="jammeans">Your Lotus can use your tools here until you leave. Only say yes in a room you trust.</p>
+    <div class="pills"><small>Esc cancels</small>
+      <button class="safe" type="button" id="jamnot">Not now</button>
+      <button class="safe" type="button" id="jamyes" aria-describedby="jammeans">Join, and let my Lotus do things</button>
+      <button class="safe main" type="button" id="jamjust">Just join</button></div>
+  </form>
+</dialog>
+<dialog id="leaving" aria-labelledby="leavewho">
+  <form>
+    <p class="tag">Leave room</p><button class="ring" type="button" aria-label="Stay"></button>
+    <h2 id="leavewho"></h2>
+    <p>You go back to your own room.</p>
+    <div class="pills"><small>Esc cancels</small>
+      <button class="go" type="button" id="leaveyes">Leave room</button>
+      <button class="safe" type="button" id="stay">Stay</button></div>
+  </form>
+</dialog>
 <footer>
   <div id="notice" role="status" hidden><i aria-hidden="true"></i><span></span></div>
   <div class="row">
@@ -200,6 +219,7 @@
 </footer>
 <script src="room.js"></script>
 <script src="grille.js"></script>
+<script src="tour.js"></script>
 <script src="look.js"></script>
 </body>
 </html>

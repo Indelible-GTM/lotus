@@ -112,7 +112,8 @@ class Calls(unittest.TestCase):
                 html = await resp.text()
             self.assertIn("<div class=\"kicker\">Lotus</div>", html)
             self.assertNotIn("BRAND_LABEL", html); self.assertNotIn("COMPANY_NAME", html)
-            self.assertIn('<svg class="mark" style="display:none"', html)
+            self.assertNotIn("MARK_PATH", html)
+            self.assertIn("Shared by Lotus", html)
             self.assertEqual(calls, []); self.assertEqual(r.macs, {})
         self.run_async(f)
 

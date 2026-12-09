@@ -151,7 +151,7 @@ def fake_codex(d):
 
 
 def calls(log):
-    with open(log) as f: return [json.loads(l) for l in f]
+    with open(log) as f: return [json.loads(l) for l in f if l.endswith("\n")]   # the stand-in may still be writing the last one
 
 
 async def until(ok, s=10):
@@ -283,13 +283,13 @@ class Brain(unittest.TestCase):
                                             "y": {"title": "list", "annotations": {"readOnlyHint": "yes"}, "_meta": {"connector_id": "c1"}}},
                                            ["c1"]), {"apps.c1.default_tools_enabled": False})
 
-    def worked(self, brief, then):
+    def worked(self, brief, then, **pick):
         """One delegated worker, with `then(session)` while it works: (what then returned, the fake's log, the room)."""
         open(self.log, "w").close()
         room = FakeRoom()
         s = codex_brain.CodexSession(os.path.join(self.d, "listener.jsonl"), room, None, os.path.join(self.d, "sid"))
         async def go():
-            await s.worker_tool("delegate", {"description": "newest email", "brief": brief, "effort": "high"})
+            await s.worker_tool("delegate", {"description": "newest email", "brief": brief, "effort": "high", **pick})
             out = await then(s)
             await until(lambda: all(t.done() for t in s.workers.values()))
             return out
@@ -388,6 +388,32 @@ class Brain(unittest.TestCase):
         self.assertIn("it wrote: Step 0 with «HOMESERVER_PASSWORD».", how); self.assertIn("ran a command: sleep 0.2", how)
         self.assertEqual((stopped, after), ("Worker w1 stopped.", "No worker w1 to follow up with: delegate a new one."))
         self.assertEqual((told, reports), (["steps 50"], []))
+
+    def test_the_brain_picks_the_worker_model(self):
+        """Sol (the account's default) unless the brain asks for Astra, and Astra only where model/list offers it; a
+        follow-up runs on the model its worker started on."""
+        async def then(s): await until(lambda: s.workers["w1"].done()); return await self.more(s)
+        def threads(**pick):
+            log = self.worked("Who sent Ana's newest email?", then, **pick)[1]
+            return [(c["worker_thread"].get("model"), e) for c, e in zip([c for c in log if "worker_thread" in c], [c["effort"] for c in log if "effort" in c])]
+        with mock.patch.object(codex_brain, "OFFERED", {"gpt-plus", "gpt-6.2-astra"}):
+            self.assertEqual(threads(), [(None, "high")] * 2)
+            self.assertEqual(threads(model="sol"), [(None, "high")] * 2)
+            self.assertEqual(threads(model="astra"), [("gpt-6.2-astra", "high")] * 2)
+        with mock.patch.object(codex_brain, "OFFERED", {"gpt-plus"}):
+            self.assertEqual(threads(model="astra"), [(None, "high")] * 2)   # not on this account: the default
+
+    def test_worker_choice(self):
+        astra = {"gpt-6.2-astra"}
+        with mock.patch.dict(os.environ, {"LOTUS_CODEX_WORKER_MODEL": ""}):
+            self.assertEqual([codex_worker.choice(*a) for a in [("high",), ("high", "sol", astra), ("low", "astra", astra), (None, "astra", astra),
+                                                                ("low", "astra"), ("max", "gpt-9", astra), ("high", ["astra"], astra), ("high", {}, astra)]],
+                             ["high", "high", "astra low", "astra medium", "low", "medium", "high", "high"])
+            self.assertEqual([codex_worker.chosen(p) for p in ("astra low", "high", None, "gpt-9 high")],
+                             [("low", "gpt-6.2-astra"), ("high", ""), ("medium", ""), ("high", "")])
+        with mock.patch.dict(os.environ, {"LOTUS_CODEX_WORKER_MODEL": "gpt-6.2-sol"}):   # a pinned model wins
+            self.assertEqual(codex_worker.choice("high", "astra", astra), "high")
+            self.assertEqual(codex_worker.chosen("high"), ("high", "gpt-6.2-sol"))
 
     def test_pick(self):
         sol = {"id": "gpt-6.2-sol", "model": "gpt-6.2-sol", "isDefault": True, "serviceTiers": [{"id": "priority"}, {"id": "ultrafast"}]}

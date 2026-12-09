@@ -7,8 +7,9 @@ one bar (SPREAD_W, BAR); otherwise None. Files (not in git, biometric): spk/voic
 names; voiceprints.py builds it for a company) and spk/models/*.onnx (huggingface.co/csukuangfj/speaker-embedding-models).
 
 Guests tells apart the voices nobody's voiceprint names, within a conversation: "Guest 1", "Guest 2". A guest can be
-given a name for that conversation (Lotus's name_speaker tool). To be recognised another day they need an account.
-Guests' voice vectors live in memory only: dropped when the conversation ends (end()), never written to disk or logs.
+given a name while they're here (Lotus's name_speaker tool). To be recognised another day they need an account.
+Guests' voice vectors live in memory only: dropped once no unknown voice has been heard for GUEST_VISIT_S (end()), never
+written to disk or logs.
 
     .venv/bin/python speaker.py guests          # guests' voices saved before Dec 7 (no longer used)
     .venv/bin/python speaker.py forget NAME     # delete one of them
@@ -353,7 +354,9 @@ def read_vectors(path):
 # Every voice no voiceprint names used to be "Unknown", so two guests at a demo read as one. Guests clusters those
 # voices within a conversation, online: each line's voice vectors (the same two models, from identify) are compared with
 # the centroid of each voice heard so far in it, by cosine averaged over the two models. The closest at GUEST_SIM or
-# more takes the line; otherwise it starts "Guest <n>". A line under GUEST_MIN_S stays Unknown and is left out: a short
+# more takes the line; otherwise it stays Unknown until GUEST_AGREE lines match a pending voice at the same bar.
+# That makes the next "Guest <n>", and the stored transcript labels its earlier lines too. At most GUEST_MAX pending
+# voices are kept, dropping the oldest first. A line under GUEST_MIN_S stays Unknown and is left out: a short
 # line's vectors are too noisy (on the board's lines, a third of the 1-1.5 s ones that joined a voice joined the wrong one).
 # Measured 2026-11-18 on 3,419 board lines (Nov 17-18), README "Guest voices": on the partners' 1,481 named lines with
 # the names hidden, 0.35 put 1.6% of lines under another person's label and gave each person 1.9 labels a conversation;
@@ -365,9 +368,14 @@ def read_vectors(path):
 # (identify's value at GUEST_NEAR or more) never gets an unnamed guest label either, for the same reason: it stays
 # Unknown with its scores, which Lotus reads. A voice Lotus gave a name keeps it. Labels never name anyone in `who`: code that acts on a partner (opening a conversation,
 # "Lotus" on a call, refresh.py's pool) still sees an unrecognised voice.
-# The voices' vectors and words are dropped when the conversation ends (end(), from listen.py's close): a guest's voice
+# A visit, not a conversation, is how long a guest stays the same guest: a conversation ends at 2 minutes of quiet
+# (listen.CONV_GAP), and a guest who sat through one was a new Guest after it, and was told again (notice.py) that Lotus is
+# listening: on one hosted Lotus, 7 of 28 times within 10 minutes of the last (Dec 3-8). So the voices, pending ones too, are
+# kept in memory across conversations and dropped once no unknown voice has been heard for GUEST_VISIT_S (end(), from
+# listen.py's loop). Replayed on the Nov 10 board session with one person enrolled and lulls made (tests/e2e/guests_replay.py):
+# two guests got 7 and 9 labels before, 2 after, and no more lines under the wrong label. A guest's voice
 # is never written anywhere, whatever they say: only someone with an account is recognised another day (name()). Their labels stay until the
-# next conversation, so Lotus can still name a guest at wrap-up; the numbers run on: Lotus's session is the whole day, and a
+# next conversation after that, so Lotus can still name a guest at wrap-up; the numbers run on: Lotus's session is the whole day, and a
 # second "Guest 1" two hours later would read as the first one back. Across a restart too: listen.py starts the count
 # from the day's lines log (`start`).
 # Settings (environment, so a machine can be tuned without a release): LOTUS_GUESTS=0 turns it off.
@@ -383,7 +391,9 @@ GUEST_KNOWN = _env("LOTUS_GUEST_KNOWN", 0.45) # cosine of a guest voice to the v
 GUEST_MIN_S = _env("LOTUS_GUEST_MIN_S", 1.5)  # shorter lines stay Unknown and never move a centroid
 GUEST_NEAR = _env("LOTUS_GUEST_NEAR", 0.56)   # identify's value (top + SPREAD_W * spread) from which a line is likely a partner
                                                # (0.55 with top-20; 0.56 keeps the same 8% of outsiders above it, 2026-12-03)
-GUEST_MAX = _env("LOTUS_GUEST_MAX", 8, int)   # guests per conversation; past it a new voice stays Unknown (a TV with many voices)
+GUEST_MAX = _env("LOTUS_GUEST_MAX", 8, int)   # guests per visit; past it a new voice stays Unknown (a TV with many voices)
+GUEST_AGREE = _env("LOTUS_GUEST_AGREE", 2, int)   # lines of one unknown voice before it is a guest; 1 labels it at once
+GUEST_VISIT_S = _env("LOTUS_GUEST_VISIT_S", 30 * 60)   # quiet from unknown voices that ends a visit: their vectors go then
 # Conversation naming, log only (2026-12-03): a partner's line the bar left Unknown that lands on that partner's own voice
 # in this conversation (the voice of the lines identify named them) at CONV_SIM or more, CONV_MARGIN above the next voice,
 # would take their name. For now `would` only goes in the lines log as conv_who (`speaker.py conv` lists them for a
@@ -430,14 +440,17 @@ def likely(ln):
 class Guests:
     """Per-conversation voices for the lines identify leaves Unknown. listen.py calls assign() once per line, in order;
     Lotus's name_speaker tool calls name() from the listener's thread, hence the lock."""
-    def __init__(self, partners=(), sim=None, min_s=None, near=None, most=None, start=0):
+    def __init__(self, partners=(), sim=None, min_s=None, near=None, most=None, start=0, agree=None):
         self.partners, self.would, self.joined = list(partners), None, None
         self.was = None   # nobody is recognised from another day any more; listen.py still reads it
         self.sim = GUEST_SIM if sim is None else sim
         self.min_s = GUEST_MIN_S if min_s is None else min_s
         self.near = GUEST_NEAR if near is None else near
         self.most = GUEST_MAX if most is None else most
+        self.agree = max(1, GUEST_AGREE if agree is None else agree)
         self.lock, self.conv, self.voices, self.n = threading.Lock(), None, [], start   # start: guests numbered before a restart
+        self.visit, self.heard_at = 0, 0.0   # which visit (notice.py tells each once), and when an unknown voice was last heard
+        self.pending, self.dropped, self.short, self.before = [], 0, 0, {}
 
     # -- clustering
     def score(self, emb, centroid):
@@ -447,22 +460,50 @@ class Guests:
     def centroid(v):
         return {m: _unit(v["sum"][m]) for m in MODELS}
 
-    def end(self):
-        """The conversation is over: every voice's vectors go. Labels and names stay (wrap-up may still name a guest)."""
-        with self.lock:
-            for v in self.voices: v["sum"] = None
+    def held(self):
+        """A guest's voice is still in memory (partners' own voices are the conversation's: assign drops them)."""
+        return bool(self.pending) or any(v["sum"] is not None and not v["partner"] for v in self.voices)
 
-    def assign(self, conv, emb, dur, partner=None, value=None, text=None):
+    def expire(self, now=None):
+        """listen.py, as it reads audio, quiet or not: the visit is over once no unknown voice has been heard for GUEST_VISIT_S."""
+        if self.held() and (now or time.time()) - self.heard_at >= GUEST_VISIT_S: self.end()
+
+    def end(self):
+        """The visit is over: every voice's vectors go. Labels and names stay (wrap-up may still name a guest)."""
+        with self.lock:
+            if self.held(): self.visit += 1
+            for v in self.voices:
+                if not v["partner"]: v["sum"] = None   # a partner's own voice is the conversation's, and may still be talking
+            self.pending.clear()
+
+    def summary(self, conv):
+        with self.lock:
+            labels = {}
+            if self.conv != conv: return {"labels": labels, "pending": 0, "short": 0}
+            for v in self.voices:
+                if not v["partner"] and (n := v["lines"] - self.before.get(id(v), 0)): labels[v["label"]] = labels.get(v["label"], 0) + n
+            return {"labels": labels, "pending": self.dropped + len(self.pending), "short": self.short}
+
+    def assign(self, conv, emb, dur, partner=None, value=None, text=None, ref=None):
         """A line's guest label ("Guest 2", or the name it was given), or None: Unknown, or a partner's own line
-        (`partner`, who identify says it is: listener.voice_key). A new conversation starts with no voices; the numbers run on.
-        `text` isn't used or kept.
+        (`partner`, who identify says it is: listener.voice_key). A new visit starts with no voices; the numbers run on.
+        `text` isn't used or kept. `ref` lets the stored transcript find a pending line once its voice is labelled.
         `self.would` is the partner conversation naming would give this Unknown line (CONV_SIM, CONV_MARGIN), else None.
         `self.joined` is the guest voice the line is now part of, else None: name() may give it a name later (whoshere)."""
         with self.lock:
-            self.would = self.joined = None
-            if conv != self.conv: self.conv, self.voices = conv, []
-            if not emb or dur < self.min_s: return None      # too short to tell voices apart by: Unknown
+            self.would = self.joined = self.new = None
+            self.candidate, self.from_lines = False, []
+            if conv != self.conv:   # the visit's voices carry on into the next conversation; once they're gone, their labels go too
+                self.conv, self.dropped, self.short, self.pending = conv, 0, 0, []   # two lines agree within one conversation, so the first
+                # line's label reaches its transcript (store.rows); a partner's own voice is the conversation's (conversation naming)
+                self.voices = [v for v in self.voices if not v["partner"]] if self.held() else []
+                self.before = {id(v): v["lines"] for v in self.voices}   # summary counts this conversation's lines only
+            if dur < self.min_s:
+                if not partner: self.short += 1
+                return None
+            if not emb: return None
             near = value is not None and value >= self.near
+            if not partner and not near: self.heard_at = time.time()
             if partner:
                 v = next((v for v in self.voices if v["partner"] == partner), None)
                 if v is None: self.voices.append(self.voice(partner, emb, partner=partner))
@@ -478,13 +519,37 @@ class Guests:
                 return None
             if best is not None:
                 if near and not best["named"]: return None   # nearly a partner: Unknown, unless the voice was given a name
-                self.add(best, emb); self.joined = best
+                self.add(best, emb); self.joined = best; self.heard_at = time.time()   # a named guest's near line too
                 return best["label"]
             if near: return None
-            if sum(1 for v in self.voices if not v["partner"]) >= self.most: return None
+            if sum(1 for v in self.voices if not v["partner"] and v["sum"] is not None) >= self.most: return None   # (a visit can end mid-conversation)
+            pending, i = max(((self.score(emb, self.centroid(v)), i) for i, v in enumerate(self.pending)),
+                             default=(-1.0, None), key=lambda p: p[0])
+            if i is not None and pending >= self.sim:
+                v = self.pending[i]
+                self.add(v, emb)
+                if v["lines"] >= self.agree:
+                    self.pending.pop(i)
+                    self.from_lines = v.pop("refs")
+                else:
+                    if ref is not None: v["refs"].append(ref)
+                    self.candidate = True
+                    return None
+            else:
+                pending, v = None, self.voice(None, emb)
+                if self.agree > 1:
+                    v["refs"] = [] if ref is None else [ref]
+                    self.pending.append(v)
+                    if len(self.pending) > self.most: self.pending.pop(0); self.dropped += 1
+                    self.candidate = True
+                    return None
             self.n += 1
-            self.joined = self.voice(f"Guest {self.n}", emb); self.voices.append(self.joined)
-            return f"Guest {self.n}"
+            v["label"] = f"Guest {self.n}"
+            self.joined = v; self.voices.append(v)
+            scores = {"voice": next((s for s, x in ranked if not x["partner"]), None), "pending": pending,
+                      "partner": next((s for s, x in ranked if x["partner"]), None)}
+            self.new = {k: round(s, 3) if s is not None else None for k, s in scores.items()}
+            return v["label"]
 
     def voice(self, label, emb, partner=None):
         return {"label": label, "partner": partner, "named": False, "lines": 1, "sum": {m: np.array(emb[m], np.float64) for m in MODELS}}
@@ -516,7 +581,7 @@ class Guests:
             partner = next((p for p in self.partners if p.lower() == name.lower()), None)
             old, v["label"], v["named"] = v["label"], partner or name, True
             out = {"conv": self.conv, "label": old, "name": v["label"], "remembered": False}
-            if remember and not partner: out["error"] = f"{old} is {v['label']} from now on in this conversation, but not after it. {how_to_be_known()}"
+            if remember and not partner: out["error"] = f"{old} is {v['label']} while they're here, but not after. {how_to_be_known()}"
             return out
 
 

@@ -1,8 +1,10 @@
 """Lotus tells someone new in the room that it is listening, and how to stop it. The words are fixed and no model is asked.
 
 hear() has every line Room.on_line would act on: none while Lotus is muted or off the record, nor its own voice. The first
-voice in a conversation that is surely nobody Lotus knows (new) has it said at the next pause. Once a conversation, not once
-a guest label: labels split one person in two. It counts once it was heard. Talked over, not played, or never a pause: it's on
+voice in a visit that is surely nobody Lotus knows (new) has it said at the next pause. Once a visit (speaker.Guests keeps guests'
+voices until GUEST_VISIT_S passes with none heard), not once a conversation: one ends at 2 minutes of quiet, and people who sat
+through it were told again (7 of 28 times within 10 minutes of the last, on one hosted Lotus, Dec 3-8). Nor once a guest label: labels
+can split one person in two. It counts once it was heard. Talked over, not played, or never a pause: it's on
 the room page, and tried again when they next speak, AGAIN_S later at the soonest.
 Someone who arrives long after it was said didn't hear it, so a voice first heard since then has it said again, but only LATER_S
 on: a split label then costs one more sentence in that time, not one each.
@@ -29,13 +31,15 @@ AGAIN_S = 60
 
 class Notice:
     """One room's. Lives on the Room's event loop. `first`: when each guest voice of this conversation was first heard, by the voice
-    and not its label, which changes when Lotus learns a name."""
+    and not its label, which changes when Lotus learns a name. Who was told (told, first) is the visit's; the rest is the conversation's."""
     def __init__(self, room):
-        self.room, self.conv, self.busy, self.shown, self.looking, self.words = room, None, False, False, False, WORDS   # the rest is each conversation's: hear sets it at its first line
+        self.room, self.conv, self.busy, self.shown, self.looking, self.words = room, None, False, False, False, WORDS
+        self.visit, self.told, self.first = None, None, {}   # the rest is each conversation's: hear sets it at its first line
 
     def hear(self, ln):
         moved = ln["conv"] != self.conv
-        if moved: self.conv, self.told, self.first, self.again, self.noted, self.miss = ln["conv"], None, {}, 0.0, False, None
+        if moved: self.conv, self.again, self.noted, self.miss = ln["conv"], 0.0, False, None
+        if (visit := getattr(self.room.guests, "visit", None)) != self.visit: self.visit, self.told, self.first = visit, None, {}
         if moved: self.team_told = self.sure = self.fresh = False; self.looked = time.time()
         if self.shown and (moved or self.on_call()): self.unshow()
         if self.room.team and self.room.team.sharing(): self.with_team(ln)

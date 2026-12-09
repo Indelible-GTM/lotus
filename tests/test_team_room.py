@@ -141,6 +141,17 @@ class Share(unittest.TestCase):
         self.assertEqual(self.room(self.WORK, self.YES, end=end, kept=lambda: list(notes))["cy"], ([], False))
         self.assertEqual(self.own[-1], [])
 
+    def test_one_conversation_going_out_doesnt_hide_that_another_was_kept(self):
+        """The question that would have said so failed, and the next answer comes with another conversation's sending."""
+        notes, down = [], []
+        async def end(ana, sent):
+            t = ana.team; es = t.entries_of(next(iter(t.shared))); conv = es[0]["conv"]
+            other = [t.notebook.add(**{**{k: x for k, x in e.items() if k != "seq"}, "conv": "c9", "at": e["at"] + 7200}) for e in es]
+            notes.append(({"ben"}, es[0]["at"], es[-1]["at"])); down.append(1); await t.ask_team(); self.assertIn(conv, t.shared)
+            down.clear(); await t.send_work("c9", [t.notebook], set(OLD), {"ana", "ben"}, 2, other[:1])
+            self.assertEqual(list(t.shared), ["c9"])
+        self.room(self.WORK, self.YES, end=end, kept=lambda: None if down else list(notes))
+
     def test_keeping_tells_the_teams_other_lotuses(self):
         async def end(ana, sent): ana.team.keep_between("ben"); await asyncio.sleep(0.05)
         self.room(self.WORK, self.YES, end=end)

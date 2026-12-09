@@ -140,20 +140,39 @@ const isToday = (at) => new Date(at * 1000).toDateString() === new Date().toDate
 const doneToday = () => shown.filter((c) => c.kind === "done" && HTTPS.test(c.link || "") && (!c.at || isToday(c.at) || c.pop > Date.now() / 1000)).sort((a, b) => (b.at || 0) - (a.at || 0));
 function popping(now = Date.now() / 1000) { const c = doneToday()[0]; return c && Number(c.pop) > now && !closed.has(String(c.id)) ? c : null; }
 const listing = () => listOpen || shown.some((c) => c.kind === "finished");
+// Who is here with them, as far as their Lotus knows (listener.Room.page_people): in through the code, or known by voice in the last few
+// minutes. `alone` is true only when it heard them and nobody else. The list opens from the blue light, and only one list is open at a time.
+let here = {people: [], alone: false}, hereOpen = false;
+function people(m) {
+  const list = m && Array.isArray(m.people) ? m.people.filter((p) => p && p.name) : [];
+  here = {people: list, alone: !!m && m.alone === true && !list.length};
+  if (!m) hereOpen = false;
+  $("withyou").hidden = !list.length && !here.alone;
+  $("withyou").textContent = list.length ? "Here with you: " + list.map((p) => p.name).join(", ") : here.alone ? "Just you" : "";
+  const was = [...$("cards").children].find((n) => n.dataset.id === "people");      // open: its lines change where it is, with the keyboard still on it
+  if (!hereOpen || !was) return;
+  const held = was.contains(document.activeElement), n = card({id: "people", kind: "people", ...here});
+  was.replaceWith(n); if (held) n.querySelector("button").focus();
+}
+function hereList(on) { if (on && listing()) finishedList(false); hereOpen = on; cards(shown); }
+const clockAt = (at) => new Date(at * 1000).toLocaleTimeString([], {hour: "numeric", minute: "2-digit"});
 function onPage(now) {
   const done = doneToday(), list = listing();
   popped = popping(now);
   const rest = shown.filter((c) => c.kind !== "done" && c.kind !== "finished" || c === popped && !list);      // oldest first, as Lotus sends them
-  return !list ? rest : [...rest, {id: "finished " + done.map((c) => c.id).join(" "), kind: "finished", done}];
+  if (list) rest.push({id: "finished " + done.map((c) => c.id).join(" "), kind: "finished", done});
+  if (hereOpen) rest.push({id: "people", kind: "people", ...here});
+  return rest;
 }
 function tapCard(c, what = "close") { closed.add(String(c.id)); send(`tap:${c.id}:${what}`); cards(shown); }
 function finishedList(on) {
-  listOpen = on;
+  listOpen = on; if (on) hereOpen = false;
   if (on) { const c = popping(); if (c) closed.add(String(c.id)); }      // it's the first line of the list: closing that isn't going back to it
-  else for (const c of shown.filter((c) => c.kind === "finished")) tapCard(c);
+  else { linkForm(false); for (const c of shown.filter((c) => c.kind === "finished")) tapCard(c); }
   cards(shown);
 }
 function cards(list, now) {
+  if (hereOpen && Array.isArray(list) && list.some((c) => c.kind === "finished" && !closed.has(String(c.id)) && !shown.some((s) => s.id === c.id))) hereOpen = false;      // they asked Lotus for the other list
   shown = (Array.isArray(list) ? list : []).filter((c) => !ended(c.until, now) && !(closed.has(String(c.id)) && c.kind !== "done"));
   const box = $("cards"), want = new Map(onPage(now).map((c) => [String(c.id), c]));
   for (const n of [...box.children]) if (!want.has(n.dataset.id)) n.remove();
@@ -163,7 +182,7 @@ function cards(list, now) {
     if (!n) continue;
     const typing = [...box.children].find((k) => k.contains(document.activeElement) && document.activeElement.matches("input"));
     if (typing) typing.after(n); else box.prepend(n);      // the newest on top, but never moving a field they are typing in
-    if (c.kind !== "finished") send("card:" + id);   // Lotus says an add card is on their screen only once it is
+    if (c.kind !== "finished" && c.kind !== "people") send("card:" + id);   // Lotus says an add card is on their screen only once it is
   }
   box.hidden = !box.children.length;
 }
@@ -185,7 +204,7 @@ function logo(app) {
 }
 function when(at) {
   if (!(Number(at) > 0)) return "";
-  return Date.now() / 1000 - at < 120 ? "just now" : new Date(at * 1000).toLocaleTimeString([], {hour: "numeric", minute: "2-digit"});
+  return Date.now() / 1000 - at < 120 ? "just now" : clockAt(at);
 }
 const since = (n) => [n.dataset.app, when(n.dataset.since)].filter(Boolean).join(" \u00b7 ");
 function timed(n, at, app = "") { n.dataset.since = at || ""; n.dataset.app = app; n.textContent = since(n); return n; }      // kept right by sweep
@@ -212,6 +231,10 @@ function card(c) {
     box.append(top_("Finished today", 0, () => finishedList(false), c.done.length || ""));
     if (!c.done.length) box.append(el("p", {textContent: "Nothing yet. When a job ends with a link, it stays here for the day."}));
     for (const d of c.done) { const app = appOf(d.link); box.append(el("div", {className: "line"}, item(app, d.title || app.name, app.name, d.at), linkTo(d.link, "Open \u2197", "button"))); }
+  } else if (c.kind === "people") {
+    box.append(top_("Here with you", 0, () => hereList(false), c.people.length || ""));
+    if (!c.people.length) box.append(el("p", {textContent: "People show here when I know their voice, or when they join with the room’s code."}));
+    for (const p of c.people) box.append(el("div", {className: "line"}, el("div", {className: "item"}, el("div", {}, el("b", {textContent: p.name})))));   // names only (design round 11)
   } else if (c.kind === "given") {
     if (!HTTPS.test(c.link || "")) return null;
     const app = appOf(c.link);
@@ -537,6 +560,7 @@ function connect({take = false, again = false} = {}) {   // take: they tapped fo
     else if (m.type === "unavailable") later("unavailable", "Can't check this device right now", "Lotus ID isn't answering. Trying again…");
     else if (m.type === "owed") owed(m.to, m.text, m.until);
     else if (m.type === "working") working(m.what);
+    else if (m.type === "people") people(m);
     else if (m.type === "screen") { cards(m.cards); linkTaken(); }
     else if (m.type === "denied") { forgetToken(); end("denied", "This device isn't paired any more", ""); pairing(); }
   };
@@ -549,7 +573,7 @@ function connect({take = false, again = false} = {}) {   // take: they tapped fo
 
 // Off the relay: the socket closed, the codecs and any queued voice dropped. The mic and speaker stay open.
 function drop() {
-  S.ready = false; S.board = null; S.boardWaits = false; boardUi(); owed(); working(); listOpen = false; cards(); closed.clear(); clearTimeout(given.wait); given.wait = null;
+  S.ready = false; S.board = null; S.boardWaits = false; boardUi(); people(); owed(); working(); listOpen = false; cards(); closed.clear(); clearTimeout(given.wait); given.wait = null;
   const ws = S.ws; S.ws = null; if (ws) ws.close();
   closeCodec(); flush(); ring();
 }
@@ -665,7 +689,7 @@ function linkSays(text, stays = false) {      // goes by itself, but for the one
   $("linksays").textContent = text; $("linksays").hidden = !text;
   clearTimeout(given.says); given.says = text && !stays ? setTimeout(() => linkSays(""), LINK_SAYS_S * 1000) : null;
 }
-function linkForm(on) { $("givelink").hidden = !on; $("clip").setAttribute("aria-expanded", String(on)); if (on) { linkSays(""); $("linkbox").focus(); } }
+function linkForm(on) { const held = !on && $("givelink").contains(document.activeElement); $("givelink").hidden = !on; if (held) $("clip").focus(); $("clip").setAttribute("aria-expanded", String(on)); if (on) { linkSays(""); $("linkbox").focus(); } }
 function giveLink(text, files) {
   const url = (text || "").trim();
   if (!HTTPS.test(url)) {   // dragging a picture off a web page brings its link and a file: the link is what counts
@@ -709,7 +733,8 @@ for (const type of ["dragover", "drop"]) addEventListener(type, (e) => {
 });
 addEventListener("dragleave", (e) => { if (!e.relatedTarget) dropping(false); });      // off the page, or Escape
 $("jobs").onclick = () => finishedList(!listing());
-addEventListener("keydown", (e) => { if (e.key !== "Escape") return; if (!$("givelink").hidden) linkForm(false); else if (listing()) finishedList(false); });
+$("people").onclick = () => hereList(!hereOpen);
+addEventListener("keydown", (e) => { if (e.key !== "Escape") return; if (!$("givelink").hidden) linkForm(false); else if (hereOpen) hereList(false); else if (listing()) finishedList(false); });
 
 $("pair").onsubmit = async (e) => {
   e.preventDefault();
@@ -737,7 +762,7 @@ $("pair").onsubmit = async (e) => {
 // A /jam socket says only that this person is there: no audio goes on it. Meanwhile this device's own room is off,
 // so the room isn't heard twice. The relay's rejoin ticket brings it back after the phone locks (a 10-minute grace).
 
-const J = {ws: null, host: null, step: null, wait: null, friends: false};
+const J = {ws: null, host: null, step: null, wait: null, friends: false, code: ""};      // code: the one last sent, so the question and the join are about one room
 const JAM_WAIT_S = 12;   // a code's answer takes a moment (the relay gives Lotus ID 10 s); after this it isn't coming
 const JAM_LOST = "Couldn't reach Lotus. Check your connection and try again.";
 
@@ -762,7 +787,7 @@ function jamSend(m) { if (J.ws && J.ws.readyState === 1) J.ws.send(JSON.stringif
 
 // A code sent: say so, and say when no answer comes, or Next looks dead and only a reload helps.
 function jamAsk(code, jobs = false) {
-  jamBusy(true);
+  jamBusy(true); J.code = code;
   say("Join a room", J.step === "join" ? "Joining…" : "Checking the code…");
   J.wait = setTimeout(() => { jamQuit(); jamForm(JAM_LOST); }, JAM_WAIT_S * 1000);
   jamOpen(() => jamSend({type: J.step, code, jobs}));
@@ -773,13 +798,18 @@ function jamClose() { const ws = J.ws; J.ws = null; if (ws) ws.close(); }   // J
 function jamWaited() { clearTimeout(J.wait); J.wait = null; jamBusy(false); }
 function jamBusy(b) { for (const i of ["jamgo", "jamyes", "jamjust"]) $(i).disabled = b; }
 
+const initials = (name) => name.split(/\s+/).filter(Boolean).map((n) => n[0]).slice(0, 2).join("").toUpperCase();
 function jamSays(m) {
   if (m.type !== "ticket") jamWaited();
   if (m.type === "host") {
-    J.host = m.name || "this";
-    $("jamwho").textContent = `Join ${J.host}'s room? ${J.host}'s Lotus will know your voice while you're there, and your own Lotus answers you. Keep this page open.`;
-    $("jamwho").hidden = false; $("jamgo").textContent = "Join"; J.step = "join"; say("Join a room", "");
-    J.friends = m.friends === true; $("jamgo").hidden = !J.friends; $("jamchoice").hidden = J.friends;   // a friend's room asks nothing
+    const host = J.host = m.name || "", room = host ? `${host}’s room` : "this room";
+    J.friends = m.friends === true; J.step = "join"; say("Join a room", "");
+    $("jamtitle").textContent = `Join ${room}?`; $("jambadge").textContent = initials(host);
+    // With their own accounts only in a friend's room: anywhere else their Lotus has none unless they say so
+    $("jamwho").textContent = `${host ? host + "’s" : "Its"} Lotus will know your voice while you’re there, and your own Lotus answers you${J.friends ? ", with your own accounts" : ""}.`;
+    $("jammeta").textContent = `Room ${J.code} · Keep this page open`;
+    $("jamjust").textContent = J.friends ? `Join ${room}` : "Just join"; $("jamyes").hidden = $("jammeans").hidden = J.friends;   // a friend's room asks nothing more
+    jamConfirm();
   } else if (m.type === "ticket") store.set("jam", m.rejoin);   // a fresh one while connected (they run out soon after leaving)
   else if (m.type === "jobs") jamMine(m.on === true);
   else if (m.type === "did") jamDid(m.jobs);
@@ -791,7 +821,7 @@ function jamSays(m) {
   else if (m.type === "in") {
     store.set("jam", m.rejoin); store.set("jamhost", m.host || J.host || ""); J.novoice = m.voiceprint === false;
     if (S.want || S.stream) end("jam", "", "");
-    hideStart(); $("join").hidden = true; $("leave").hidden = false; $("mute").hidden = true; $("joinroom").hidden = true;
+    hideStart(); $("joining").close(); $("join").hidden = true; $("leave").hidden = false; $("mute").hidden = true; $("joinroom").hidden = true;
     S.led = "idle"; ring(); jamMine(m.jobs === true); $("mine").hidden = m.friends === true;
     say(`In ${jamRoom()}`, J.novoice
       ? "Lotus can't use your voice in other people's rooms yet, so it can't tell you apart there. Allow it on your Lotus page."
@@ -813,10 +843,12 @@ function jamDid(jobs = []) {
   $("stopjobs").hidden = !jobs.some((j) => j.state === "running" || j.state === "waiting");
 }
 
+// Enter joins a friend's room. In anyone else's it must choose nothing, so Not now has the focus.
+function jamConfirm() { if (!$("joining").open) $("joining").showModal(); $(J.friends ? "jamjust" : "jamnot").focus(); }
 function jamForm(why) {
-  jamWaited(); $("mine").hidden = true; $("jamgo").hidden = false; $("jamchoice").hidden = true;
+  jamWaited(); $("joining").close(); $("mine").hidden = true;
   if (!deviceToken()) { $("join").hidden = true; $("joinroom").hidden = false; return pairing("Connect it to your own Lotus first, then tap Join a room."); }
-  $("join").hidden = false; $("jamwho").hidden = true; $("jamgo").textContent = "Next"; J.step = "check";
+  $("join").hidden = false; J.step = "check";
   $("mute").hidden = true; $("joinroom").hidden = true;
   say("Join a room", why || "Type the code the room's Lotus said.");
   setTimeout(() => $("jamcode").focus(), 50);
@@ -828,7 +860,7 @@ function jamBack() {   // a stored ticket: back into that room (the page reopene
   jamOpen(() => jamSend({type: "rejoin", ticket: jamTicket(), jobs: store.get("jamjobs") === "1"}));
 }
 
-function jamForget() { for (const k of ["jam", "jamhost", "jamjobs"]) store.set(k, null); $("leaving").hidden = true; }
+function jamForget() { for (const k of ["jam", "jamhost", "jamjobs"]) store.set(k, null); $("leaving").close(); $("joining").close(); }
 
 function jamDone(status, detail) {
   jamForget(); jamClose(); jamDid(); $("mine").hidden = true;
@@ -846,11 +878,15 @@ $("join").onsubmit = (e) => {
   e.preventDefault();
   const code = $("jamcode").value.replace(/\D/g, "");
   if (code.length !== 6) return say("Join a room", "The code is six digits.");
-  if (J.step === "join" && !J.friends) return;   // the keyboard's Go chooses nothing: only a tap on one of the two does
+  if (J.step === "join") return jamConfirm();   // the question was closed without an answer: it is asked again, never answered here
   jamAsk(code);
 };
-$("jamyes").onclick = () => jamAsk($("jamcode").value.replace(/\D/g, ""), true);
-$("jamjust").onclick = () => jamAsk($("jamcode").value.replace(/\D/g, ""));
+const jamGo = (jobs) => { $("joining").close(); jamAsk(J.code, jobs); };
+$("jamyes").onclick = () => jamGo(true);
+$("jamjust").onclick = () => jamGo(false);
+$("jamnot").onclick = () => jamForm();
+$("joining").oncancel = (e) => { e.preventDefault(); jamForm(); };
+for (const [d, no] of [["joining", "jamnot"], ["leaving", "stay"]]) $(d).onclick = (e) => { if (e.target === $(d) || e.target.className === "ring") $(no).click(); };   // its ring, or a tap outside it
 $("jobson").onchange = () => { const on = $("jobson").checked; $("jobson").checked = !on; jamSend({type: "jobs", on}); };   // it moves when the relay says so: never only here
 $("stopjobs").onclick = () => jamSend({type: "stop"});
 addEventListener("pagehide", () => jamSend({type: "closing"}));   // closed, what they chose ends; a reload is back in a moment, and keeps it
@@ -858,13 +894,13 @@ addEventListener("pageshow", (e) => { if (e.persisted && jamTicket()) { jamClose
 $("jamcode").oninput = () => { if (J.step === "join") jamForm(); };
 // Leave always reaches the relay: with the socket down (the phone just unlocked, a blip), it comes back with the
 // ticket first, then leaves, so the person is out at once and not after the 10-minute grace.
-// Leave asks first. Its own `hidden` says whether they're in someone's room, so the page's CSS puts it away while the question is up.
+// Leave asks first. Its own `hidden` says whether they're in someone's room.
 $("leave").onclick = () => {
   $("leavewho").textContent = `Leave ${jamRoom()}?`;
-  $("leaving").hidden = false; $("stay").focus();
+  $("leaving").showModal(); $("stay").focus();
 };
 function jamRoom() { const host = store.get("jamhost"); return host ? `${host}’s room` : "their room"; }
-$("stay").onclick = () => { $("leaving").hidden = true; $("leave").focus(); };
+$("stay").onclick = () => $("leaving").close();      // the browser gives Leave its focus back
 $("leaveyes").onclick = () => {
   const ticket = jamTicket();
   if (J.ws && J.ws.readyState === 1) jamSend({type: "leave"});

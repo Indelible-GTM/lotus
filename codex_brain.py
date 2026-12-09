@@ -41,14 +41,14 @@ Where it differs from the Opus session:
   browser or computer use, a read-only sandbox with no network, and no AGENTS.md (the KB's CLAUDE.md is added to the
   instructions instead, as Claude Code would load it). Codex's own commands, patches and file views are off and have no
   machine to run on (Codex.turn). Its sub-agents stay offered, held the same way; the prompt tells it not to, and any
-  use is printed and logged (codex_item). An app switched off during the day leaves the workers at once, and the brain's reads at its next
-  session (a thread's tools are fixed when it starts).
+  use is printed and logged (codex_item). An app switched off during the day leaves the workers at once, and the brain's reads when the
+  thread is loaded again: its config is fixed until then. So is what a new app brings (apps_take).
 
 Settings: LOTUS_CODEX_MODEL (gpt-6.2-sol), LOTUS_CODEX_TIER (ultrafast; "priority" is Fast, "default" standard),
 LOTUS_CODEX_EFFORT (low), LOTUS_CODEX_COMPACT_AT (280000), LOTUS_WORKERS (codex | claude).
 """
-import asyncio, contextlib, datetime, json, os, threading, time, types
-import brain_shell, claude_worker, codex_worker, keys, listener, team, teamshare, voicelevels
+import asyncio, contextlib, datetime, json, os, re, threading, time, types
+import apptools, background, brain_shell, claude_worker, codex_worker, keys, listener, plan_usage, team, teamshare, tools, voicelevels
 from listener import Session, HERE, KB, TURN, RUNNING, AGENTS, PARTNER, save_workers
 
 MODEL = os.environ.get("LOTUS_CODEX_MODEL", "gpt-6.2-sol")
@@ -105,7 +105,11 @@ CODEX_DELEGATE = {**DELEGATE, "description": "Hand one task to a background work
                       **{k: v for k, v in DELEGATE["inputSchema"]["properties"].items() if k != "model"},
                       "effort": {"type": "string", "enum": list(codex_worker.EFFORTS), "description": "How hard it thinks: low "
                                  "for quick lookups and arithmetic, medium (the default) for routine checks and drafts, high "
-                                 "for research, client work and anything that needs judgment."}}}}
+                                 "for research, client work and anything that needs judgment."},
+                      "model": {"type": "string", "enum": list(codex_worker.MODELS), "description": "Which model: sol (the "
+                                "default) for nearly everything; astra only for hard, open-ended work (a problem nobody can "
+                                "explain, a change across several parts). Astra costs about 4 times as much and is no better "
+                                "at everyday tasks."}}}}
 STOP = {"type": "function", "name": "stop_worker", "description": "Stop a running worker, e.g. when the room reversed what "
         "it was doing.", "inputSchema": {"type": "object", "required": ["id"], "properties": {
             "id": {"type": "string", "description": "The worker's id, as delegate returned it."}}}}
@@ -121,9 +125,12 @@ def codex_home():
     link, mine = os.path.join(HOME, "auth.json"), os.path.expanduser("~/.codex/auth.json")
     if not os.environ.get("LOTUS_CODEX_HOME") and not os.path.lexists(link) and os.path.exists(mine): os.symlink(mine, link)
     if WORKERS == "codex" and codex_worker.configured(HOME) is None:
-        def apps():
-            try: codex_worker.configure(h=HOME)
-            except Exception as e: print(f"         (couldn't list the account's connectors: {type(e).__name__}: {str(e)[:120]}; workers start with none)")
+        def apps():   # tried again if it fails (the setup page's next visit also lists one that never was: signin)
+            for wait in (0, 30, 120):
+                time.sleep(wait)
+                if codex_worker.configured(HOME) is not None or codex_worker.listing(HOME): return   # another got there
+                try: codex_worker.configure(h=HOME); return
+                except Exception as e: print(f"         (couldn't list the account's connectors: {type(e).__name__}: {str(e)[:120]}; workers start with none)")
         threading.Thread(target=apps, daemon=True).start()
     return HOME
 
@@ -131,13 +138,13 @@ def codex_home():
 def instructions():
     kb = ""
     with contextlib.suppress(OSError): kb = f"\n\n# {os.path.basename(KB)}/CLAUDE.md\n\n" + keys.read_text(os.path.join(KB, "CLAUDE.md"))
-    how = "how hard it should think (effort)" if WORKERS == "codex" else "its model"
+    how = "how hard it should think (effort; its model only when the job is unusually hard)" if WORKERS == "codex" else "its model"
     cmds = (", and run for one quick command that only reads (Quick commands, above). Your own shell and file edits stay "
             "unused: run is the one that reaches the network" if brain_shell.ON else ". You don't run commands or edit files")
     tools_here = ADDENDUM.format(how=how, cmds=cmds)
     if voicelevels.on(): tools_here = tools_here.replace("name_speaker, ", "name_speaker, check_voice, ", 1)
     if teamshare.on(): tools_here = tools_here.replace("add_person, ", "add_person, team_notes, ", 1)
-    return listener.system_prompt() + kb + tools_here + (CODEX_WORKERS if WORKERS == "codex" else "")
+    return listener.system_prompt() + kb + (apptools.RULE if WORKERS == "codex" else "") + tools_here + (CODEX_WORKERS if WORKERS == "codex" else "")
 
 
 def reads(inventory, allowed):
@@ -152,6 +159,39 @@ def reads(inventory, allowed):
         if i in allowed and a.get("readOnlyHint") is True and not a.get("destructiveHint") and name and "." not in name:
             cfg[f"apps.{i}.tools.{name}.enabled"] = True
     return cfg
+
+
+def listing(inventory, names):
+    """apptools' listing, from the same tools. names: {app id: its name}, the account's apps. An account's link_id is named only where there
+    are several: only then do the tools take one. (2026-12-08: _meta has link_id, and with several accounts link_accounts, each with its
+    name and address.)"""
+    on = {a["id"] for a, _ in codex_worker.allowed([{"id": i, "name": n, "isAccessible": True} for i, n in names.items()])}
+    out, flat = {}, apptools.flat
+    for t in inventory.values():
+        m = t.get("_meta") or {}; i = m.get("connector_id")
+        if i not in names or i in out or (i not in on and tools.stay_off(names[i], i)): continue
+        links = m.get("link_accounts") or []
+        out[i] = {"name": flat(names[i], 80) or i, "on": i in on, "accounts": {
+            (link := flat(a["link_id"])): f"{flat(a.get('link_name'), 80) or 'unnamed'}, {flat(a.get('profile_email'), 80) or 'no address'}, link_id {link}"
+            for a in links if a.get("link_id")} if len(links) > 1 else {flat(m.get("link_id")): ""}}
+    return dict(sorted(out.items()))
+
+
+def names(inventory, seen):
+    """{app id: its name} of every app with tools, ChatGPT's own left out. The name is the one its listing gave, if it had one."""
+    known = {a["id"]: a["name"] for a in [*(seen or {}).get("apps", []), *(seen or {}).get("connected", [])] if a.get("id")}
+    had = {m["connector_id"]: known.get(m["connector_id"]) or m.get("connector_name") or "" for t in inventory.values() if (m := t.get("_meta") or {}).get("connector_id")}
+    return {i: n for i, n in had.items() if re.fullmatch(r"[\w-]+", str(i), re.A) and tools.stay_off(n, i) != "builtin"}   # an id goes into config.toml as it is
+
+
+OFFERED = set()   # the model ids this account's model/list gave (listed): what a worker may be asked to run on
+
+
+def listed(answer):
+    """model/list's models, their ids kept in OFFERED."""
+    models = answer.get("data") or []
+    OFFERED.update(str(i) for m in models for i in (m.get("id"), m.get("model")) if i)
+    return models
 
 
 def pick(models, want=MODEL, tier=TIER):
@@ -189,7 +229,7 @@ class Codex(codex_worker.Rpc):
         return await self.call("turn/start", {"threadId": sid, "input": [{"type": "text", "text": text}], "effort": EFFORT, "environments": []})
 
 
-class CodexSession(listener.FollowUps, Session):
+class CodexSession(apptools.AppWatch, listener.FollowUps, Session):
     """listener.Session with GPT behind it. Room uses it exactly as it uses the Opus session."""
     @property
     def program(self): return "codex" if WORKERS == "codex" else "sdk"   # what runs its workers (telemetry): see work()
@@ -201,7 +241,7 @@ class CodexSession(listener.FollowUps, Session):
         return Codex()
 
     def brain_tools(self):
-        return self.tools + [self.opus_tools[1]]   # recall is a plain search: it needs nothing from the Agent SDK
+        return self.tools + [self.opus_tools[1]] + ([self.check_apps()] if WORKERS == "codex" else [])   # recall is a plain search: it needs nothing from the Agent SDK
 
     def rules(self): return instructions()
 
@@ -218,15 +258,16 @@ class CodexSession(listener.FollowUps, Session):
         allowed, more = await self.launch()
         self.pump = asyncio.create_task(self.read())
         await self.client.hello()
-        try: self.model, self.tier = pick((await self.client.call("model/list", {})).get("data") or [])
+        background.start(self.read_plan())
+        try: self.model, self.tier = pick(listed(await self.client.call("model/list", {})))
         except Exception as e: print(f"         (model/list failed: {e}; trying {MODEL})")   # make_client set MODEL, TIER
         if (self.model, self.tier) != (MODEL, TIER): print(f"         (this account has no {MODEL} at {TIER}: using {self.model} at {self.tier or 'standard'})")
-        try: inventory = ((await self.client.call("mcpServerStatus/list", {"detail": "toolsAndAuthOnly"}, timeout=10)).get("data") or [{}])[0].get("tools") or {}
+        try: inventory = await self.inventory()
         except Exception as e: inventory = {}; print(f"         (couldn't list the apps' tools: {e}; the brain reads none of the allowed ones)")
         apps = reads(inventory, allowed)
-        common = {"model": self.model, **more, "sandbox": "read-only", "approvalPolicy": "never", "config": apps,
+        common = self.common = {"model": self.model, **more, "sandbox": "read-only", "approvalPolicy": "never", "config": apps,
                   "baseInstructions": await asyncio.to_thread(self.rules), **({"serviceTier": self.tier} if self.tier else {})}
-        th = None
+        th, asked = None, self.sid
         if self.sid:
             try: th = await self.client.call("thread/resume", {**common, "threadId": self.sid, "excludeTurns": True})
             except Exception as e: print(f"         (couldn't resume GPT thread {self.sid}: {e}; starting a new one)")
@@ -234,9 +275,39 @@ class CodexSession(listener.FollowUps, Session):
             th = await self.client.call("thread/start", {**common, "config": {**apps, "model_reasoning_effort": EFFORT}, "dynamicTools": self.specs()})
             self.sid = th["thread"]["id"]
             with open(self.sidfile, "w") as f: f.write(self.sid)
+        if WORKERS == "codex": self.apps_begin(listing(inventory, names(inventory, self.apps_record())), self.sid == asked)
         n = sum(k.endswith(".enabled") for k in apps)
         print(f"         (GPT brain: {th.get('model')} at {th.get('serviceTier')}, effort {EFFORT}, thread {self.sid}; {WORKERS} workers; "
               f"reads {n} tools of {len(allowed)} apps)")
+
+    async def inventory(self):
+        """Every app's tools, from Codex's own copy on disk: app/installed with forceRefresh is what asks ChatGPT."""
+        data = (await self.client.call("mcpServerStatus/list", {"detail": "toolsAndAuthOnly"}, timeout=10)).get("data") or [{}]
+        return next((d for d in data if d.get("name") == "codex_apps"), data[0]).get("tools") or {}
+
+    def apps_record(self): return codex_worker.configured(HOME)
+
+    async def apps_look(self):
+        seen = self.apps_record()
+        if seen is None: return None   # never listed: codex_home is doing it
+        await self.client.call("app/installed", {"forceRefresh": True}, timeout=30)
+        inventory = await self.inventory(); has = names(inventory, seen)
+        return (listing(inventory, has), (inventory, has)) if has else None   # none: a listing that went wrong, far more often than someone disconnecting everything
+
+    async def apps_take(self, raw):
+        """First the workers' allowlist, when an app came or went: from the tools, about a second (app/list took 37 s, 2026-12-08). Then
+        this thread: it gets an app's new definitions with a refresh but keeps its config, so only one that was let go takes another
+        (0.03 s, Codex 0.170 and 0.174). Every app allowed by now is named in it: an unnamed one would bring its writes too."""
+        inventory, has = raw
+        was = {a["id"]: a for a in (self.apps_record() or {}).get("connected", [])}
+        if set(has) != {i for i, a in was.items() if tools.stay_off(a["name"], i) != "builtin"}:
+            await asyncio.to_thread(codex_worker.configure, [{**was.get(i, {"id": i, "name": n}), "isAccessible": True} for i, n in has.items()], h=HOME)
+        for _ in range(3):
+            seen = self.apps_record() or {}; allowed = [a["id"] for a in seen.get("apps", []) if a.get("id")]
+            await self.client.call("thread/unsubscribe", {"threadId": self.sid}, timeout=10)
+            await self.client.call("thread/resume", {**self.common, "config": reads(inventory, allowed), "threadId": self.sid, "excludeTurns": True}, timeout=15)
+            if (self.apps_record() or {}).get("at") == seen.get("at"): return
+        raise RuntimeError("the apps kept changing")   # apps_settle closes the session: never one with an app it doesn't name
 
     async def messages(self):
         await self.client.pump(self.on)
@@ -266,6 +337,9 @@ class CodexSession(listener.FollowUps, Session):
             if text:
                 if text != "Quiet.": print(f"         (not spoken: {text[:200]})")
                 self.event("text", text=text)
+        elif meth == "item/completed" and (p.get("item") or {}).get("type") == "mcpToolCall":
+            if "link_id" in json.dumps([p["item"].get("error"), p["item"].get("result") if p["item"].get("status") == "failed" else None]):
+                self.apps_soon(60)   # an app has several accounts now, and the model called it as if there were one
         elif meth == "thread/compacted":
             self.compacted_now()
         elif meth == "thread/tokenUsage/updated":
@@ -295,6 +369,17 @@ class CodexSession(listener.FollowUps, Session):
         err = turn.get("error")
         self.event("turn", brain=f"{self.model} {self.tier} {EFFORT}", ms=ms, status=turn.get("status"), usage=self.usage, **({"error": err} if err else {}))
         asyncio.create_task(self.speak.flush())
+        background.start(self.read_plan())
+
+    plan_read = 0.0
+    async def read_plan(self):
+        """This week's share of the ChatGPT plan, for the Tools page (plan_usage): asked at the start and
+        after turns, at most every 5 minutes. Its rolling notifications can leave out which window they are, so it asks."""
+        if time.time() < self.plan_read + 300: return
+        self.plan_read = time.time()
+        try: snap = (await self.client.call("account/rateLimits/read", {}, timeout=10)).get("rateLimits")
+        except Exception: self.plan_read = 0.0; return   # slow at the start, say: tried again after the next turn
+        plan_usage.codex(snap)
 
     async def tool(self, rid, p):
         name, args = p.get("tool"), p.get("arguments") or {}
@@ -336,7 +421,7 @@ class CodexSession(listener.FollowUps, Session):
 
     def choose(self, args):
         agent = args.get("worker") if args.get("worker") in AGENTS else "worker" if "worker" in AGENTS else next(iter(AGENTS))
-        if WORKERS == "codex": return agent, args.get("effort") if args.get("effort") in codex_worker.EFFORTS else "medium"
+        if WORKERS == "codex": return agent, codex_worker.choice(args.get("effort"), args.get("model"), OFFERED)
         return agent, args.get("model") if args.get("model") in ("haiku", "sonnet", "opus") else "opus"
 
     def worker(self, agent): return {"cwd": KB, "instructions": team.WORKER_PROMPT}   # guest.CodexGuest has its own
@@ -349,7 +434,8 @@ class CodexSession(listener.FollowUps, Session):
         session = None
         if WORKERS == "codex":
             try:
-                r = await codex_worker.run(brief, effort=model, model=os.environ.get("LOTUS_CODEX_WORKER_MODEL"), resume=resume, live=live, **self.worker(agent))
+                effort, m = codex_worker.chosen(model)
+                r = await codex_worker.run(brief, effort=effort, model=m, resume=resume, live=live, **self.worker(agent))
                 status, summary, session = r["status"], r["summary"], r.get("session")
                 self.event("worker_tools", worker=wid, tools=r["tools"], usage=r["usage"])
             except asyncio.CancelledError:

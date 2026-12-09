@@ -140,17 +140,31 @@ def valid_npz(data):
     return {"names.npy", "who.npy", "emb_resnet34.npy", "emb_campp.npy"} <= have
 
 
+def save_speech(sp):
+    """team.SPEECH from GET /device's "speech" (how to say names and words, the words to hear); None removes it. Written
+    only when it changed, so the voice and the ears don't read it again for nothing."""
+    import team
+    if sp is None:
+        with contextlib.suppress(OSError): os.remove(team.SPEECH)
+        return
+    if team.speech() != sp: save_json(team.SPEECH, sp)
+
+
 def sync_improve(token):
-    """The "help improve Lotus" opt-in (improve.py) from Lotus ID's GET /device: who this Lotus is for, and whether they
-    opted in. Anything but a clear yes counts as no, and no deletes what was given."""
+    """From Lotus ID's GET /device: the "help improve Lotus" opt-in (improve.py), who this Lotus is for and whether they
+    opted in (anything but a clear yes counts as no, and no deletes what was given); and the names and words its
+    account pages set (save_speech)."""
     import improve
     s, b = lotus_id("GET", "/device", token=token)
     if s == 200:
-        try: p = json.loads(b).get("person") or {}
-        except ValueError: p = {}
+        try: d = json.loads(b)
+        except ValueError: d = {}
+        if not isinstance(d, dict): d = {}
+        p = d.get("person") or {}
         improve.set_consent(p.get("name") or (p.get("email") or "").split("@")[0], p.get("improve") is True, pid=p.get("id"))
+        if isinstance(d.get("speech"), dict): save_speech(d["speech"])
         return p
-    elif s in (401, 403, 404): improve.set_consent("", False); return {}
+    elif s in (401, 403, 404): improve.set_consent("", False); save_speech(None); return {}
     # otherwise (Lotus ID away) the last answer stands until improve.STALE_S, then it counts as off
 
 

@@ -182,7 +182,7 @@ def fake_claude(d):
 
 
 def calls(log):
-    with open(log) as f: return [json.loads(l) for l in f]
+    with open(log) as f: return [json.loads(l) for l in f if l.endswith("\n")]   # the stand-in may still be writing the last one
 
 
 class FakeRoom:

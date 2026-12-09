@@ -491,7 +491,8 @@ class Asked(Files):
 
     def test_a_visitor_isnt_told_who_this_machine_knows(self):
         r, _ = self.room([("Ana", "ana"), ("Sara Khan", "ben"), ("Sara Lee", "cy")])
-        r.guests = speaker.Guests(); r.guests.assign("c1", voice("dee"), 3.0)
+        r.guests = speaker.Guests()
+        for _ in range(2): r.guests.assign("c1", voice("dee"), 3.0)
         team = visits.Team(r, "ana", "Ana", 0, "k"); v = visits.Visit(team, "Dee", "dee"); v.id, got = "l1", []; v.send = got.append
         for args in ({"label": "Guest 1", "name": "Sara"}, {"label": "Sara Khan, Sara Lee, Theo", "name": "Zed"}):
             asyncio.run(v.body({"t": "act", "k": "a1", "tool": "name_speaker", "args": args})); self.assertIn("Sara" if "Khan" in args["label"] else "more than one person", got[-1]["text"])
@@ -560,13 +561,14 @@ class Asked(Files):
     def test_a_voice_isnt_named_after_one_of_two(self):
         r, _ = self.room([("Ana", "ana"), ("Sara", "ben"), ("Sara", "cy")])
         r.guests = speaker.Guests()
-        r.guests.assign("c1", voice("dee"), 3.0)
+        for _ in range(2): r.guests.assign("c1", voice("dee"), 3.0)
         self.assertIn("Sara 2", r.name_speaker("Guest 1", "Sara")); self.assertEqual(r.guests.labels(), ["Guest 1"])
         r.name_speaker("Guest 1", "Sara 2"); self.assertEqual(r.guests.labels(), ["Sara 2"])
 
     def test_a_guest_voice_isnt_given_a_name_of_lotuss_own(self):
         r, _ = self.room([("Ana", "ana"), ("Ben", "ben")])
-        r.guests = speaker.Guests(); r.guests.assign("c1", voice("dee"), 3.0)
+        r.guests = speaker.Guests()
+        for _ in range(2): r.guests.assign("c1", voice("dee"), 3.0)
         for bad in NOTHING + LOTUSES: self.assertIn("isn't a name", r.name_speaker("Guest 1", bad), ascii(bad))
         self.assertEqual(r.guests.labels(), ["Guest 1"])
         r.name_speaker("Guest 1", "Priya: yes"); self.assertEqual(r.guests.labels(), ["Priya yes"])
@@ -590,7 +592,7 @@ class Asked(Files):
         """The relay says only "Ana": the voice looked for is the guest's, never the host's of that name."""
         r, ears = self.room([("Ana", "ana"), ("Ana", "dee")], guests={"dee"})
         r.spk, r.guests = ears.sid, speaker.Guests()
-        r.guests.assign("c1", voice("dee"), 3.0); r.guests.assign("c1", voice("ana"), 3.0)
+        for who in ("dee", "dee", "ana", "ana"): r.guests.assign("c1", voice(who), 3.0)
         later = []
         team = visits.Team(r, "ana", "Ana", 0, "k"); r.later = lambda f, *a: later.append((f, a)); r.team = team
         team.jam_in({"person": "dee", "name": "Ana"})
@@ -1011,7 +1013,8 @@ class Rooms(test_visits.Rooms if test_visits else unittest.TestCase):
                 for d, _, fs in os.walk(self.tmp):
                     for x in fs:
                         with open(os.path.join(d, x), "rb") as h: self.assertNotIn(b"ninety", h.read(), x)
-                ears.hear("dee", "Hello, I'm new here."); self.assertEqual(g.labels(), ["Guest 1"])   # the first number is still free
+                ears.hear("dee", "Hello, I'm new here."); self.assertEqual(g.labels(), [])
+                ears.hear("dee", "Nice to meet you."); self.assertEqual(g.labels(), ["Guest 1"])   # the first number is still free
         self.run_rooms(f, up=("Ana",))
 
     def test_a_visiting_lotus_hands_nothing_to_other_people(self):

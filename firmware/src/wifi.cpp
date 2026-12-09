@@ -21,6 +21,9 @@ static void use_network(int i) {
   wifi_config_t c = {};
   strlcpy((char *)c.sta.ssid, ssids[i], sizeof(c.sta.ssid));
   strlcpy((char *)c.sta.password, passwords[i], sizeof(c.sta.password));
+  // Join the strongest access point with this name, not the first one heard (the default fast scan). In a mesh home
+  // the first can be a far node: on Dec 8 that alone caused 113 mic stalls in 5 minutes; the strongest node, 2.
+  c.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;  // the fix; by-signal sorting is already the zeroed default
   ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &c));
   ESP_LOGI(LOG_TAG, "Connecting to WiFi SSID: %s as %s", ssids[i], PIPECAT_MDNS_HOSTNAME);
 }

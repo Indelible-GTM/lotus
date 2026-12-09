@@ -52,12 +52,16 @@ office" can be found.
   shows and draws it with Lotus ID's `/static/design.js`; `room/grille.js` moves the grille. Positions and art are in
   `room/design/`, made by `scripts/room_kit.py`. The grille is the mute button (so is the M key). The green jewel is lit
   only while this page's mic reaches Lotus, and tapping it opens **Talk-over** and **Details**; yellow means a job is
-  running, red an answer is waiting or Lotus is having trouble, blue that you're in someone else's room.
+  running, red an answer is waiting or Lotus is having trouble, blue that someone is here with you, or you're in someone else's room.
 - **Cards.** What Lotus shows is a card under its words (`screen.py` lists the kinds). The page draws it from plain text, steps
   and https links, never from HTML. A finished job whose report has one link opens its card by itself for half an hour, and stays
   in the day's list, which opens from the yellow jewel or by asking Lotus. A link that looks like a sign-in, or like it holds a key, never
   gets a card (`handover.private`).
-- **Giving Lotus a link.** Drop it anywhere on the page, paste it, or tap the paperclip on a phone. Lotus's own card with that
+- **Who is here with you.** Beside the room's name: "Just you", "You + Dev" or "3 here", and the list opens from the blue jewel. Someone is
+  on it from joining with the code until they leave, or for five minutes after Lotus knew their voice, unless they said goodbye. "Just you"
+  needs Lotus to know your voice, and to have heard you and nobody else in the last five minutes, with nothing off the record or paused for a call; otherwise it says nothing about it. Your machine tells only your own room page (a `people`
+  note with names and times, `visits.Team.here`), never a board or a guest's phone.
+- **Giving Lotus a link.** Drop it anywhere on the page, paste it, or tap the yellow light, then **Give Lotus a link**. Lotus's own card with that
   link is what says it has it; with none in 10 s the page says so. The page and that card fetch nothing. While nothing is
   recorded (off the record, or paused for a call) Lotus doesn't take a link, and the page says why. No files yet.
 - **The plain page.** Where `/static/` isn't served (the relay's own address), the same page is plain. Its ring shows what a

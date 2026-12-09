@@ -1,11 +1,11 @@
 """Choosing Lotus's voice (voicepick.py, listener.Voice, signin.py's jobs): a hosted Lotus speaks as Skylar until its person picks
-another; a switch is heard from the next reply, never mid-reply; whatever goes wrong with Lotus's own voices, a free one speaks and
-the account page can say why. No model, voice or network:
+another; a switch is heard from the next reply, never mid-reply; the account page can show why a hosted voice failed.
+No model, voice or network:
 
     .venv/bin/python -m unittest discover -s tests -p test_voicepick.py
 """
 import importlib.util, _env  # noqa: F401  (first: the made-up team in tests/team.json)
-import asyncio, concurrent.futures, json, os, re, sys, time, types, unittest
+import asyncio, concurrent.futures, json, os, sys, time, types, unittest
 from unittest import mock
 
 import numpy as np
@@ -41,12 +41,12 @@ class Choice(Tmp):
 class Picking(Choice):
     def test_everyone_starts_as_skylar_and_can_switch(self):
         v = self.job("voice")
-        self.assertEqual((v["current"], v["free"], v["picked"], v["problem"]), ("skylar", "jane", False, None))
+        self.assertEqual((v["current"], v["free"], v["picked"], v["problem"]), ("skylar", None, False, None))   # hosted: nothing stands in (no Pocket)
         self.assertEqual([x["id"] for x in v["voices"]], ["skylar", "joseph"])
         self.assertNotIn(TOKEN, json.dumps(v))
-        for voice, free in (("joseph", "george"), ("skylar", "jane")):
+        for voice in ("joseph", "skylar"):
             self.assertEqual(self.job("voice-set", voice=voice)["current"], voice); v = self.job("voice")
-            self.assertEqual((v["current"], v["free"], v["picked"]), (voice, free, True))
+            self.assertEqual((v["current"], v["free"], v["picked"]), (voice, None, True))
         for gone in ("nobody", "nora", "", *(x["id"] for x in voicepick.FREE)): self.assertEqual(self.job("voice-set", voice=gone), {"ok": False, "error": "Lotus doesn't have that voice."})
         self.assertEqual(self.job("voice")["current"], "skylar")
 
@@ -94,7 +94,7 @@ class OldKey(Choice):
 
 
 class Speaking(Choice):
-    """listener.Voice with a stand-in for Pocket, which says which voice made each piece."""
+    """listener.Voice with a stand-in for Pocket on self-hosted machines."""
     def setUp(self):
         super().setUp()
         self.made, self.sent, self.refuse = [], [], {}
@@ -109,15 +109,20 @@ class Speaking(Choice):
         v = object.__new__(listener.Voice)
         def generate(state, piece, stop=None):
             self.made.append((state, piece)); return [types.SimpleNamespace(numpy=lambda: np.zeros(1920, np.float32))]
-        v.model = types.SimpleNamespace(get_state_for_audio_prompt=load or (lambda n: n), generate_audio_stream=generate)
+        v.model = None if keys.hosted() else types.SimpleNamespace(get_state_for_audio_prompt=load or (lambda n: n), generate_audio_stream=generate)
         v.name = v.state = "alba"; v.sr, v.lost, v.gen = 24000, set(), 0
-        v.made, v.loader = (concurrent.futures.ThreadPoolExecutor(1) for _ in range(2))
-        self.addCleanup(v.made.shutdown); self.addCleanup(v.loader.shutdown)
+        v.made = concurrent.futures.ThreadPoolExecutor(1)
+        self.addCleanup(v.made.shutdown)
+        if v.model is not None:
+            v.loader = concurrent.futures.ThreadPoolExecutor(1)
+            self.addCleanup(v.loader.shutdown)
         return v
 
     def say(self, v, piece, parts=None):
         q = v.make(piece, parts)
-        while q.get(timeout=5) is not None: pass
+        chunks = []
+        while (chunk := q.get(timeout=5)) is not None: chunks.append(chunk)
+        return chunks
 
     def test_a_switch_is_heard_from_the_next_reply_never_mid_reply(self):
         self.own_machine(); self.job("voice-set", voice="alba"); v, reply = self.voice(), listener.Parts()
@@ -132,17 +137,18 @@ class Speaking(Choice):
         self.assertEqual(self.sent, [(BASE, TOKEN, "skylar", "Hi."), (BASE, TOKEN, "joseph", "Hi again."), (BASE, TOKEN + "-2", "joseph", "Paired again.")])
         self.assertEqual(self.made, [])
 
-    def test_the_like_free_voice_stands_in_and_the_page_says_why(self):
+    def test_the_hosted_voice_is_silent_on_failure_and_the_page_says_why(self):
         v = self.voice()
-        for voice, free in (("skylar", "jane"), ("joseph", "george")):
+        for voice in ("skylar", "joseph"):
             self.job("voice-set", voice=voice)
             for status, words, replies in ((402, "used up this voice for the month", 1), (503, "isn't available", 1), (429, "too much at once", 3), (502, "didn't answer properly", 3)):
                 self.refuse["status"], self.made[:] = status, []
                 if v.own: v.own.until = v.own.missed = 0
                 voicepick.note(None)
                 for i in range(replies):
-                    self.assertIsNone(self.job("voice")["problem"]); self.say(v, "Hello.", listener.Parts())   # a blip is nothing to say on the page
-                self.assertEqual(self.made, [(free, "Hello.")] * replies); self.assertIn(words, self.job("voice")["problem"]["words"])
+                    self.assertIsNone(self.job("voice")["problem"])   # a blip is nothing to say on the page
+                    self.assertEqual(self.say(v, "Hello.", listener.Parts()), [])
+                self.assertIn(words, self.job("voice")["problem"]["words"])
         self.own_machine(); self.assertIsNone(self.job("voice-set", voice="mary")["problem"])   # nothing is wrong with a free voice
 
     def test_it_goes_back_by_itself_when_the_month_turns(self):
@@ -177,8 +183,8 @@ class Speaking(Choice):
     def test_a_visitor_with_a_free_voice_at_home_is_never_sent_anywhere(self):
         v = self.voice()
         self.visitor(v, "One.", ours=False); self.visitor(v, "Two."); self.visitor(v, "Three.", ours="yes")   # it says so; an older Lotus; nonsense
-        self.assertEqual((self.sent, self.made), ([], [("jane", "One."), ("jane", "Two."), ("jane", "Three.")]))
-        self.own_machine(); self.job("voice-set", voice="mary"); self.visitor(v, "Four.", ours=True)   # the room is someone's own machine
+        self.assertEqual((self.sent, self.made), ([], []))
+        self.own_machine(); self.job("voice-set", voice="mary"); self.visitor(self.voice(), "Four.", ours=True)
         self.assertEqual((self.sent, self.made[-1]), ([], ("mary", "Four.")))
 
     def test_a_free_voice_picked_while_an_answer_waits_counts(self):
@@ -194,7 +200,7 @@ class Speaking(Choice):
     def test_a_visitors_words_never_go_to_the_hosts_own_service(self):
         v = self.voice(); v.hosted = mock.Mock()
         with mock.patch.dict(os.environ, {"LOTUS_TTS": "cartesia"}): self.visitor(v, "One.", ours=True)
-        v.hosted.say.assert_not_called(); self.assertEqual(self.made, [("alba", "One.")])
+        v.hosted.say.assert_not_called(); self.assertEqual(self.made, [])
 
     def test_a_visiting_lotus_says_which_kind_it_has(self):
         for voice, ours in (("skylar", True), ("mary", False)):
@@ -220,11 +226,12 @@ class Speaking(Choice):
 
 
 class Lists(unittest.TestCase):
-    def test_the_image_has_every_free_voice(self):
+    def test_hosted_image_skips_pocket_and_torch(self):
         path = os.path.join(ROOT, "cloud", "Dockerfile")
         if not os.path.exists(path): self.skipTest("cloud/ isn't in the public copy")
-        with open(path) as f: baked = re.search(r"for v in \(([^)]*)\)", f.read()).group(1)
-        self.assertEqual(sorted(re.findall(r"'(\w+)'", baked)), sorted(v["pocket"] for v in voicepick.FREE))
+        with open(path) as f: dockerfile = f.read()
+        self.assertIn("grep -v '^pocket-tts==' requirements.txt", dockerfile)
+        self.assertNotRegex(dockerfile, r"\bpip install[^\n]*\btorch\b|\bpocket_tts\b|\bHF_HOME\b")
 
     @unittest.skipUnless(importlib.util.find_spec("pocket_tts"), "needs pocket_tts (not on CI)")
     def test_pocket_has_them_and_none_is_non_commercial(self):

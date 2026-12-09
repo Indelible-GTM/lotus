@@ -98,20 +98,43 @@ def vocabulary(home):
     return ", ".join(dict.fromkeys(n.strip() for n in names if n and n.strip())) + "."
 
 
+def fit(hint):
+    """A hint cut at WORDS_MAX on a comma (a list longer than the WORDS file allows), with Lotus in it (a list from before
+    the rename, Dec 2026)."""
+    if len(hint) > WORDS_MAX: hint = hint[:WORDS_MAX].rsplit(",", 1)[0] + "."
+    return hint if re.search(r"\blotus\b", hint, re.I) else hint.rstrip(". ") + ", Lotus."
+
+
 if os.environ.get("LOTUS_HOME"): HINT = vocabulary(os.environ["LOTUS_HOME"])   # another team's names would only mislead Whisper
 if os.path.exists(WORDS):
     try: _w = keys.read_text(WORDS).strip()   # the workspace's: never through a worker's link on a hosted Lotus
     except OSError: _w = ""
-    HINT = (_w if len(_w) <= WORDS_MAX else _w[:WORDS_MAX].rsplit(",", 1)[0] + ".") or HINT
-if not re.search(r"\blotus\b", HINT, re.I): HINT = HINT.rstrip(". ") + ", Lotus."   # a list from before the rename (Dec 2026)
+    HINT = _w or HINT
+HINT = fit(HINT)
 
 VOCAB = set(re.findall(r"[a-z']+", HINT.lower()))
+_heard = (None, HINT, VOCAB)
+
+
+def heard():
+    """(hint, its words) now: HINT with the account pages' names and words first (team.speech()), names before words,
+    cut at WORDS_MAX; HINT alone without them. Built again only when they change, so the next line hears an edit."""
+    global _heard
+    sp = team.speech()
+    if not sp: return HINT, VOCAB
+    if _heard[0] is not sp:
+        terms = {}   # each once, case aside, the first spelling kept
+        for t in [*(sp.get("names") or []), *(sp.get("words") or []), *stt.names(HINT)]:
+            if isinstance(t, str) and t.strip(): terms.setdefault(t.strip().lower(), t.strip())
+        hint = fit(", ".join(terms.values()) + ".")
+        _heard = (sp, hint, VOCAB | set(re.findall(r"[a-z']+", hint.lower())))
+    return _heard[1], _heard[2]
 
 
 def echo(text):
     """A line made only of the hint's own words ("Lotus. Lotus.", "Ana, Ben."): Whisper repeating its prompt."""
     words = re.findall(r"[a-z']+", text.lower())
-    return bool(words) and set(words) <= VOCAB
+    return bool(words) and set(words) <= heard()[1]
 
 
 class Vad:
@@ -216,7 +239,8 @@ class Listener:
         # low-confidence "Wow." took 4.7 s instead of 0.8 on the mini.
         # While the recording is paused there's no conversation to give: the vocabulary alone (see line()).
         said = "" if self.room.mute_level() == "recording" else " ".join(self.said)[-300:]
-        prompt = (HINT + " " + said).strip()
+        hint = heard()[0]
+        prompt = (hint + " " + said).strip()
         order = self.order
         if order:
             e, audio, self.stt_cool = None, None, getattr(self, "stt_cool", {})
@@ -224,7 +248,7 @@ class Listener:
             for p in sorted(order, key=lambda p: now < self.stt_cool.get(str(p), 0)):
                 try:
                     if p == "groq": r = self.groq_ask(w, prompt, len(order) > 1)
-                    else: audio = audio or stt.wav(w); r = p(audio, prompt, HINT)
+                    else: audio = audio or stt.wav(w); r = p(audio, prompt, hint)
                     self.groq_status(None, str(p))
                     telemetry.quietly(lambda: telemetry.note("stt", provider=telemetry.stt_kind(p),   # never fails the line
                                                              ms=telemetry.within(round(len(w) * 1000 / SR), telemetry.STT_MS)))
@@ -382,6 +406,7 @@ class Listener:
             self.room.transcribing = bool(self.queued)   # Room.clear: an utterance has ended but its lines aren't in yet
             if self.last_end is not None and not self.words and (self.n - self.last_end) / SR >= CONV_GAP:
                 self.close()
+            if getattr(self, "guests", None): self.guests.expire()   # the visit is over: guests' voice vectors go
 
     def gap(self, samples):
         """No audio for `samples` (the room away while this machine was suspended or starved): the open utterance ends as
@@ -394,6 +419,7 @@ class Listener:
         self.hand_over()
         self.room.transcribing = bool(self.queued)
         if self.last_end is not None and (self.n - self.last_end) / SR >= CONV_GAP: self.close()
+        if getattr(self, "guests", None): self.guests.expire()
 
     def talk_over(self):
         """A speech frame while Lotus speaks. Counted from when this reply began, not from the utterance's start: Lotus
@@ -511,11 +537,15 @@ class Listener:
         muted, voice = self.room.mute_level(), None
         # A guest label rides beside `who`, which stays None: only partners' voiceprints open conversations, wake Lotus
         # on a call or feed refresh.py. Not while recording is paused: nothing of those lines is kept.
-        if getattr(self, "guests", None) and muted != "recording" and not went_on and who.get("emb"):
+        if getattr(self, "guests", None) and muted != "recording" and not went_on:
             if getattr(self, "spk", None): self.guests.partners = self.spk.names   # as the last sync has them
-            n = self.guests.n
-            if g := self.guests.assign(self.conv, who["emb"], dur, listener.voice_key(rec), who.get("value"), text): rec["guest"] = g
-            if self.guests.n != n and holds(self.room): guest_number(self.guests.n)
+            ref = self.n_line + 1   # t is rounded to the second and can be shared by two lines
+            if g := self.guests.assign(self.conv, who.get("emb"), dur, listener.voice_key(rec), who.get("value"), ref=ref): rec["guest"] = g
+            if self.guests.candidate: rec["guest_line"] = ref
+            if self.guests.from_lines: rec["guest_from"] = self.guests.from_lines
+            if self.guests.new:
+                rec["guest_new"] = self.guests.new
+                if holds(self.room): guest_number(self.guests.n)
             voice = self.guests.joined
             if self.guests.was: rec["was"] = self.guests.was   # "Guest 2" until this line: a remembered guest, recognised (store.rows)
             if w := self.guests.would: rec["conv_who"] = dict(zip(self.spk.ids, self.spk.names)).get(w, w)   # conversation naming, log only: who stays None
@@ -558,7 +588,13 @@ class Listener:
         if self.last_end is None: return
         print(f"=== conversation {self.conv} over at {self.clock(self.last_end):%H:%M:%S}\n")
         self.said.clear()
-        if getattr(self, "guests", None): self.guests.end()   # guests' voice vectors go with the conversation
+        if getattr(self, "guests", None):
+            event = {"at": datetime.datetime.now().isoformat(timespec="seconds"), "kind": "guests", "conv": self.conv,
+                     **self.guests.summary(self.conv)}
+            try:
+                with open(os.path.join(HERE, "logs", f"listener-{listener.day():%Y%m%d}.jsonl"), "a") as f: f.write(json.dumps(event) + "\n")
+            except OSError as e: print(f"         (guest summary not saved: {e})")
+            finally: self.guests.expire()   # kept for the visit, not the conversation (speaker.GUEST_VISIT_S)
         self.room.end()
         self.last_end = None
 
