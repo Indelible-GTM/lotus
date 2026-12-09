@@ -1,0 +1,17 @@
+.git
+.claude
+.agents
+.venv
+logs
+recordings
+transcripts
+spk
+lotus.env
+lotus.env.*
+jarvis.env
+jarvis.env.*
+.env
+data
+firmware
+docs/*.png
+**/__pycache__

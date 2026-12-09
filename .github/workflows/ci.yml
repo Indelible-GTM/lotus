@@ -1,0 +1,77 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  part:   # the tests, split over five machines; on each the files run one at a time, since some depend on timing
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install ffmpeg (the archive tests use it)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+      - name: Install dependencies
+        # The tests need no model, board or network. mlx-whisper (Apple silicon), sounddevice (PortAudio) and
+        # pocket-tts (the voice) are only imported when Lotus actually listens or speaks, so they're left out here.
+        run: |
+          grep -vE '^(mlx-whisper|sounddevice|pocket-tts)==' requirements.txt > /tmp/requirements-ci.txt
+          python -m pip install --upgrade pip
+          python -m pip install -r /tmp/requirements-ci.txt
+          if [ -f portal/requirements.txt ]; then python -m pip install -r portal/requirements.txt; fi   # the private repo only
+      - name: Run tests
+        run: python tests/run.py -j 1 --part ${{ matrix.part }}/5
+
+  lint:   # mistakes a tool can spot (ruff.toml)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install ruff==0.17.6   # ruff.toml requires the same one. Not in requirements.txt: people's machines install that
+      - run: python scripts/lint.py
+
+  tests:   # the check a pull request needs: every part passed, and so did lint
+    needs: [part, lint]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - run: test "${{ needs.part.result }} ${{ needs.lint.result }}" = "success success"
+
+  secrets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # the whole history: a key added in one commit and deleted in the next is still public
+      - name: Install gitleaks
+        # The binary, pinned and checksummed (gitleaks-action needs a paid licence for organisation repos).
+        env:
+          VERSION: 8.30.1
+          SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+        run: |
+          curl -sSfL -o gitleaks.tar.gz "https://github.com/gitleaks/gitleaks/releases/download/v${VERSION}/gitleaks_${VERSION}_linux_x64.tar.gz"
+          echo "${SHA256}  gitleaks.tar.gz" | sha256sum -c -
+          tar -xzf gitleaks.tar.gz gitleaks
+          sudo mv gitleaks /usr/local/bin/
+      - name: Scan for secrets
+        run: gitleaks dir . --redact --no-banner --exit-code 1
+      - name: Scan every commit for secrets (public repo only)
+        # Once the repo is public its whole history is, so a pull request may not bring a key in at any point.
+        if: hashFiles('private/forbidden.txt') == ''   # the public repo, which has no private/
+        run: gitleaks git . --redact --no-banner --exit-code 1
+      - name: Nothing private ships (public repo only)
+        # Keys and tokens, private network addresses, and files that never ship (.env, voiceprints, recordings, logs).
+        if: hashFiles('private/forbidden.txt') == ''   # the public repo, which has no private/
+        run: python3 -I scripts/publish_check.py .

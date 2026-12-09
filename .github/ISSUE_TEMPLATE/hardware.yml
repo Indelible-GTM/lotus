@@ -1,0 +1,52 @@
+name: Hardware
+description: The board, flashing, Wi-Fi, audio quality, or a new microphone or speaker
+labels: [hardware]
+body:
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What it's about
+      options:
+        - Flashing the board
+        - Board on Wi-Fi (connecting, dropping out)
+        - Board on USB
+        - Audio (echo, Lotus cutting itself off, poor transcripts)
+        - Speaker
+        - Housing / 3D print
+        - Support for other hardware
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected and what you saw (lights on the board, error output).
+    validations:
+      required: true
+  - type: input
+    id: board
+    attributes:
+      label: Board and variant
+      placeholder: "ReSpeaker XVF3800 with XIAO ESP32-S3, case version"
+  - type: input
+    id: speaker
+    attributes:
+      label: Speaker
+      placeholder: "3 W 4 Ω on the JST connector"
+  - type: input
+    id: firmware
+    attributes:
+      label: Firmware
+      description: The XVF3800 image (USB or I2S, and version), and the ESP-IDF version if you built the ESP32 firmware.
+  - type: textarea
+    id: room
+    attributes:
+      label: The room
+      description: Size, how many people, where the board and speaker sit.
+  - type: textarea
+    id: output
+    attributes:
+      label: Output
+      description: Flash or serial output. Remove Wi-Fi passwords and the board key.
+      render: text

@@ -1,0 +1,6 @@
+#!/bin/sh
+# `lotus`: what a worker puts on the person's screen (a key to save, a sign-in, a link or steps). screen.py's main();
+# keys.worker_env puts this folder first on every worker's PATH, and makes it BROWSER on a hosted Lotus.
+here=$(cd "$(dirname "$0")/.." && pwd)
+py="$here/.venv/bin/python"; [ -x "$py" ] || py=python3
+exec "$py" -s -E "$here/screen.py" "$@"

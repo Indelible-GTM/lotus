@@ -1,0 +1,43 @@
+# Lotus on Fly.io (machine/Dockerfile): one app, one always-on machine, a volume for its data. The board connects to it
+# over Wi-Fi from anywhere. From the repo root, with APP a name of your own (e.g. lotus-acme):
+#   fly apps create APP
+#   fly volumes create jarvis_data --app APP --region sjc --size 10
+#   fly secrets set --app APP CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-... GROQ_API_KEY=gsk_... LOTUS_BOARD_KEY=$(openssl rand -hex 16) \
+#       LOTUS_TEAM_NAME="Acme" LOTUS_PEOPLE="Ana:CEO,Ben"        (optional: TYPESAFE_API_KEY, FIREFLIES_API_KEY, RECALL_*)
+#   fly deploy --app APP --config machine/fly.toml --dockerfile machine/Dockerfile .
+# The board's firmware then points at wss://APP.fly.dev/board?key=<LOTUS_BOARD_KEY>. The dashboard is on Fly's private
+# network only: fly proxy 7861 --app APP, then http://localhost:7861. docs/install.md has the rest (voiceprints, R2).
+# A machine managed by the multi-company portal (portal/) also gets LOTUS_PORTAL, LOTUS_COMPANY and LOTUS_PROXY_KEY, and
+# its company folder then comes from the portal (machine/agent.py) instead of team.json.
+# No audio is kept by default. To keep every recording in R2 (archive.py), set LOTUS_KEEP_AUDIO=1, R2_ACCESS_KEY_ID,
+# R2_SECRET_ACCESS_KEY, R2_BUCKET and CLOUDFLARE_ACCOUNT_ID. With LOTUS_KEEP_AUDIO=1 alone, recordings stay on the machine
+# for 48 h and are then deleted.
+app = "your-lotus-app"   # `fly deploy --app APP` overrides it
+primary_region = "sjc"
+# listen.py shuts down cleanly on SIGINT (start.sh forwards it); give it time to close the WAV and wrap up.
+kill_signal = "SIGINT"
+kill_timeout = 30
+
+[build]
+  dockerfile = "Dockerfile"   # machine/Dockerfile; build context is the repo root
+
+[mounts]
+  source = "jarvis_data"
+  destination = "/data"
+
+# The board's WebSocket (board.py, port 7860). Fly ends TLS; the board holds one connection all day.
+[http_service]
+  internal_port = 7860
+  force_https = true
+  auto_stop_machines = "off"
+  auto_start_machines = true
+  min_machines_running = 1
+
+[[restart]]
+  policy = "always"
+
+# Dedicated CPUs. Shared ones were throttled within hours of real use (2026-11-17: 89% steal, the voice generated slower
+# than it played and the board ran dry 16 times in one short reply), as the 2026-11-11 voice test warned they might.
+[[vm]]
+  size = "performance-2x"
+  memory = "4gb"

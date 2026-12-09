@@ -1,0 +1,16 @@
+# The code checks (CI's lint job). Run them with: uv run --no-project --with ruff==0.17.6 python scripts/lint.py
+# Only rules that find mistakes. No formatter and no style rules: they would conflict with every open branch.
+required-version = "==0.17.6"   # ci.yml installs the same one
+target-version = "py312"
+
+[lint]
+select = [
+  "F",        # undefined names, broken format strings, a test redefined by one of the same name
+  "PLE",      # calls and syntax that fail when they run
+  "RUF006",   # a background task nobody keeps: Python may drop it midway. Start it with background.start
+]
+ignore = ["F401", "F541", "F841"]   # unused imports, f-strings with nothing in them, unused variables: untidy, not wrong
+
+[lint.per-file-ignores]
+"tests/**" = ["RUF006"]   # a test's tasks end with its loop
+# Seven files are still excused from RUF006, up to a number each: scripts/lint.py.

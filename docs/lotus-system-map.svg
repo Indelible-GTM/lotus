@@ -1,0 +1,197 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="2300" height="1560" viewBox="0 0 2300 1560">
+<defs><pattern id="dots" width="20" height="20" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1" fill="#dce1e7"/></pattern><marker id="arr" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto-start-reverse"><path d="M1 1L8 4.5L1 8" fill="none" stroke="#526176" stroke-width="1.5" stroke-linejoin="round"/></marker></defs>
+<style>text{font-family:Arial,Helvetica,sans-serif}.edge{fill:none;stroke:#526176;stroke-width:2.5;stroke-linejoin:round;stroke-linecap:round}.el{paint-order:stroke;stroke:#fafbfc;stroke-width:7px;stroke-linejoin:round}</style>
+<rect width="2300" height="1560" fill="#fafbfc"/><rect width="2300" height="1560" fill="url(#dots)"/>
+<text x="50" y="54" text-anchor="start" font-size="35" font-weight="700" style="fill:#253449">LOTUS · OFFICE LISTENER</text>
+<text x="50" y="84" text-anchor="start" font-size="22" font-weight="400" style="fill:#53657b">As built, Nov 9 · hears the whole room · one Opus session a day · background workers · one voice</text>
+<text x="2250" y="55" text-anchor="end" font-size="17" font-weight="700" style="fill:#53657b">ARCHITECTURE</text>
+<text x="2250" y="80" text-anchor="end" font-size="15" font-weight="400" style="fill:#53657b">solid = live · dashed = scheduled (launchd)</text>
+<rect x="50" y="160" width="430" height="700" rx="18" fill="#edf5fd" stroke="#4d87be" stroke-width="2"/>
+<rect x="68" y="140" width="175" height="42" rx="8" fill="#4d87be"/>
+<text x="85" y="168" text-anchor="start" font-size="25" font-weight="700" style="fill:white">The board</text>
+<text x="70" y="208" text-anchor="start" font-size="15" font-weight="400" style="fill:#53657b">at the mini on USB · or Wi-Fi from anywhere</text>
+<rect x="530" y="160" width="1200" height="700" rx="18" fill="#f4effb" stroke="#9273bc" stroke-width="2"/>
+<rect x="548" y="140" width="280" height="42" rx="8" fill="#9273bc"/>
+<text x="565" y="168" text-anchor="start" font-size="25" font-weight="700" style="fill:white">Mac mini · Lotus</text>
+<text x="550" y="208" text-anchor="start" font-size="15" font-weight="400" style="fill:#53657b">its own user account · ~/lotus · runs all day · every line heard is logged</text>
+<rect x="1780" y="160" width="470" height="700" rx="18" fill="#fff6e9" stroke="#ca8a39" stroke-width="2"/>
+<rect x="1798" y="140" width="250" height="42" rx="8" fill="#ca8a39"/>
+<text x="1815" y="168" text-anchor="start" font-size="25" font-weight="700" style="fill:white">Workers + data</text>
+<text x="1800" y="208" text-anchor="start" font-size="15" font-weight="400" style="fill:#53657b">Opus · effort high · in the team's workspace folder</text>
+<rect x="530" y="920" width="1200" height="270" rx="18" fill="#edf8f6" stroke="#489b96" stroke-width="2"/>
+<rect x="548" y="900" width="145" height="42" rx="8" fill="#489b96"/>
+<text x="565" y="928" text-anchor="start" font-size="25" font-weight="700" style="fill:white">Outputs</text>
+<text x="550" y="968" text-anchor="start" font-size="15" font-weight="400" style="fill:#53657b">the record · and alarms when something breaks</text>
+<rect x="1780" y="920" width="470" height="270" rx="18" fill="#f8f9fb" stroke="#6e8195" stroke-width="2"/>
+<rect x="1798" y="900" width="280" height="42" rx="8" fill="#6e8195"/>
+<text x="1815" y="928" text-anchor="start" font-size="25" font-weight="700" style="fill:white">Keeps it running</text>
+<text x="1800" y="968" text-anchor="start" font-size="15" font-weight="400" style="fill:#53657b">launchd jobs on the mini</text>
+<rect x="50" y="920" width="430" height="270" rx="18" fill="#fdf0ef" stroke="#c0504d" stroke-width="2"/>
+<rect x="68" y="900" width="190" height="42" rx="8" fill="#c0504d"/>
+<text x="85" y="928" text-anchor="start" font-size="25" font-weight="700" style="fill:white">Onboarding</text>
+<text x="70" y="968" text-anchor="start" font-size="15" font-weight="400" style="fill:#53657b">v1 at onboarding · then better from the board</text>
+<rect x="222" y="277" width="86" height="86" rx="12" fill="#fff" stroke="#4d87be" stroke-width="2"/>
+<g transform="translate(233,288)" fill="none" stroke="#4d87be" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><rect x="22" y="4" width="20" height="34" rx="10"/><path d="M12 28c0 12 9 20 20 20s20-8 20-20M32 48v10M22 58h20"/></g>
+<text x="265" y="392" text-anchor="middle" font-size="21" font-weight="700" style="fill:#253449">ReSpeaker board</text>
+<text x="265" y="416" text-anchor="middle" font-size="16" font-weight="400" style="fill:#53657b">USB: 6-ch sound card, its own speaker</text>
+<text x="265" y="438" text-anchor="middle" font-size="16" font-weight="400" style="fill:#53657b">Wi-Fi: ESP32 · Opus over wss</text>
+<rect x="222" y="557" width="86" height="86" rx="12" fill="#fff" stroke="#4d87be" stroke-width="2"/>
+<g transform="translate(233,568)" fill="none" stroke="#4d87be" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="32" cy="32" r="24"/><path d="M8 32h48M32 8c-10 12-10 36 0 48M32 8c10 12 10 36 0 48"/></g>
+<text x="265" y="672" text-anchor="middle" font-size="21" font-weight="700" style="fill:#253449">Tailscale Funnel</text>
+<text x="265" y="696" text-anchor="middle" font-size="16" font-weight="400" style="fill:#53657b">the mini's public https address</text>
+<text x="265" y="718" text-anchor="middle" font-size="16" font-weight="400" style="fill:#53657b">any Wi-Fi or a phone hotspot</text>
+<polyline class="edge" points="265,465 265,555" marker-end="url(#arr)" marker-start="url(#arr)"/>
+<text x="278" y="515" text-anchor="start" font-size="17" font-weight="400" style="fill:#253449" class="el">Wi-Fi mode</text>
+<rect x="560" y="220" width="1140" height="300" rx="12" fill="white" fill-opacity="0.55" stroke="#9273bc" stroke-width="1.5" stroke-dasharray="6 6"/>
+<text x="576" y="506" text-anchor="start" font-size="15" font-weight="700" style="fill:#9273bc">LIVE PATH</text>
+<rect x="597" y="277" width="86" height="86" rx="12" fill="#fff" stroke="#9273bc" stroke-width="2"/>
+<g transform="translate(608,288)" fill="none" stroke="#9273bc" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 32h6M14 22v20M22 12v40M30 20v24M38 8v48M46 18v28M54 26v12M60 32h0"/></g>
+<text x="640" y="392" text-anchor="middle" font-size="21" font-weight="700" style="fill:#253449">Ears</text>
+<text x="640" y="416" text-anchor="middle" font-size="16" font-weight="400" style="fill:#53657b">listen.py · Silero VAD</text>
+<text x="640" y="438" text-anchor="middle" font-size="16" font-weight="400" style="fill:#53657b">Whisper turbo · mini or Groq</text>
+<rect x="837" y="277" width="86" height="86" rx="12" fill="#fff" stroke="#9273bc" stroke-width="2"/>
+<g transform="translate(848,288)" fill="none" stroke="#9273bc" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="32" cy="18" r="10"/><path d="M12 56c0-12 9-20 20-20s20 8 20 20"/></g>
+<text x="880" y="392" text-anchor="middle" font-size="21" font-weight="700" style="fill:#253449">Who's talking</text>
+<text x="880" y="416" text-anchor="middle" font-size="16" font-weight="400" style="fill:#53657b">speaker.py · 2 voiceprints</text>
+<text x="880" y="438" text-anchor="middle" font-size="16" font-weight="400" style="fill:#53657b">named if clear, or Guest N</text>
+<rect x="1077" y="277" width="86" height="86" rx="12" fill="#fff" stroke="#9273bc" stroke-width="2"/>
+<g transform="translate(1088,288)" fill="none" stroke="#9273bc" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="32" cy="32" r="24"/><path d="M32 16v16l11 7"/></g>
+<text x="1120" y="392" text-anchor="middle" font-size="21" font-weight="700" style="fill:#253449">Jev gate</text>
+<text x="1120" y="416" text-anchor="middle" font-size="16" font-weight="400" style="fill:#53657b">gate.py · ~75 ms a line</text>
+<text x="1120" y="438" text-anchor="middle" font-size="16" font-weight="400" style="fill:#53657b">wakes at 0.3 · muted: "Lotus" only</text>
+<rect x="1317" y="277" width="86" height="86" rx="12" fill="#fff" stroke="#9273bc" stroke-width="2"/>
+<g transform="translate(1328,288)" fill="none" stroke="#9273bc" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M32 4l24 9v17c0 15-10 26-24 30C18 56 8 45 8 30V13z"/><path d="M21 31l8 8 14-15"/></g>
+<text x="1360" y="392" text-anchor="middle" font-size="21" font-weight="700" style="fill:#253449">Lotus</text>
+<text x="1360" y="416" text-anchor="middle" font-size="16" font-weight="400" style="fill:#53657b">Opus · one session a day</text>
+<text x="1360" y="438" text-anchor="middle" font-size="16" font-weight="400" style="fill:#53657b">does quick reads itself</text>
+<rect x="1557" y="277" width="86" height="86" rx="12" fill="#fff" stroke="#9273bc" stroke-width="2"/>
+<g transform="translate(1568,288)" fill="none" stroke="#9273bc" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 24h12l14-12v40L20 40H8z"/><path d="M42 22c6 6 6 14 0 20M48 16c10 10 10 22 0 32"/></g>
+<text x="1600" y="392" text-anchor="middle" font-size="21" font-weight="700" style="fill:#253449">Voice</text>
+<text x="1600" y="416" text-anchor="middle" font-size="16" font-weight="400" style="fill:#53657b">Pocket TTS · Alba</text>
+<text x="1600" y="438" text-anchor="middle" font-size="16" font-weight="400" style="fill:#53657b">talks after the 1st sentence</text>
+<polyline class="edge" points="685,320 835,320" marker-end="url(#arr)"/>
+<polyline class="edge" points="925,320 1075,320" marker-end="url(#arr)"/>
+<polyline class="edge" points="1165,320 1315,320" marker-end="url(#arr)"/>
+<polyline class="edge" points="1405,320 1555,320" marker-end="url(#arr)"/>
+<text x="1000" y="250" text-anchor="middle" font-size="15" font-weight="700" style="fill:#9273bc">a partner's in</text>
+<text x="1000" y="268" text-anchor="middle" font-size="15" font-weight="700" style="fill:#9273bc">the conversation</text>
+<text x="1240" y="268" text-anchor="middle" font-size="15" font-weight="700" style="fill:#9273bc">wake</text>
+<text x="1480" y="268" text-anchor="middle" font-size="15" font-weight="700" style="fill:#9273bc">say</text>
+<polyline class="edge" points="310,580 500,580 500,320 595,320" marker-end="url(#arr)"/>
+<text x="405" y="568" text-anchor="middle" font-size="17" font-weight="400" style="fill:#253449" class="el">USB, or board.py :7860</text>
+<polyline class="edge" points="1600,275 1600,118 420,118 420,300 310,300" marker-end="url(#arr)"/>
+<text x="1000" y="106" text-anchor="middle" font-size="17" font-weight="400" style="fill:#253449" class="el">Lotus speaks</text>
+<polyline class="edge" points="660,440 660,485 1620,485 1620,442" marker-end="url(#arr)"/>
+<text x="1140" y="473" text-anchor="middle" font-size="17" font-weight="400" style="fill:#253449" class="el">anyone talks 0.3 s over Lotus: it stops</text>
+<polyline class="edge" points="1360,275 1360,245 1940,245 2015,275" marker-end="url(#arr)" marker-start="url(#arr)"/>
+<text x="1700" y="233" text-anchor="middle" font-size="17" font-weight="400" style="fill:#253449" class="el">delegate / follow up / report back · async</text>
+<rect x="597" y="657" width="86" height="86" rx="12" fill="#fff" stroke="#9273bc" stroke-width="2"/>
+<g transform="translate(608,668)" fill="none" stroke="#9273bc" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="32" cy="32" r="24"/><circle cx="32" cy="32" r="10"/></g>
+<text x="640" y="772" text-anchor="middle" font-size="21" font-weight="700" style="fill:#253449">Recordings</text>
+<text x="640" y="796" text-anchor="middle" font-size="16" font-weight="400" style="fill:#53657b">audio: only if you keep it</text>
+<text x="640" y="818" text-anchor="middle" font-size="16" font-weight="400" style="fill:#53657b">logs/ · every line + turn</text>
+<path d="M800 690v60c0 22 160 22 160 0V690" fill="#e8edf4" stroke="#6e8195" stroke-width="2.2"/>
+<ellipse cx="880" cy="690" rx="80" ry="18" fill="#f7f9fc" stroke="#6e8195" stroke-width="2.2"/>
+<text x="880" y="730" text-anchor="middle" font-size="19" font-weight="700" style="fill:#253449">archive.py</text>
+<text x="880" y="752" text-anchor="middle" font-size="15" font-weight="400" style="fill:#53657b">hourly FLAC · verified</text>
+<rect x="1317" y="657" width="86" height="86" rx="12" fill="#fff" stroke="#9273bc" stroke-width="2"/>
+<g transform="translate(1328,668)" fill="none" stroke="#9273bc" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><rect x="10" y="4" width="44" height="56" rx="5"/><path d="M20 18h24M20 28h24M20 38h14M20 48l4 4 8-8"/></g>
+<text x="1360" y="772" text-anchor="middle" font-size="21" font-weight="700" style="fill:#253449">Wrap-up</text>
+<text x="1360" y="796" text-anchor="middle" font-size="16" font-weight="400" style="fill:#53657b">title + summary</text>
+<text x="1360" y="818" text-anchor="middle" font-size="16" font-weight="400" style="fill:#53657b">work or personal?</text>
+<polyline class="edge" points="310,620 510,620 510,700 595,700" marker-end="url(#arr)"/>
+<text x="420" y="608" text-anchor="middle" font-size="17" font-weight="400" style="fill:#253449" class="el">audio, if kept</text>
+<polyline class="edge" points="685,700 795,700" marker-end="url(#arr)"/>
+<polyline class="edge" points="1360,444 1360,655" marker-end="url(#arr)"/>
+<text x="1372" y="600" text-anchor="start" font-size="17" font-weight="400" style="fill:#253449" class="el">conversation over</text>
+<rect x="1077" y="657" width="86" height="86" rx="12" fill="#fff" stroke="#9273bc" stroke-width="2"/>
+<g transform="translate(1088,668)" fill="none" stroke="#9273bc" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="10" width="52" height="46" rx="6"/><path d="M6 24h52M20 4v12M44 4v12M16 34h8M28 34h8M40 34h8M16 44h8M28 44h8"/></g>
+<text x="1120" y="772" text-anchor="middle" font-size="21" font-weight="700" style="fill:#253449">Calls</text>
+<text x="1120" y="796" text-anchor="middle" font-size="16" font-weight="400" style="fill:#53657b">calls.py · calendars · Recall bots</text>
+<text x="1120" y="818" text-anchor="middle" font-size="16" font-weight="400" style="fill:#53657b">call.py: Lotus in the call</text>
+<polyline class="edge" points="1120,655 1120,444" marker-end="url(#arr)"/>
+<text x="1132" y="600" text-anchor="start" font-size="17" font-weight="400" style="fill:#253449" class="el">call starting · named only</text>
+<rect x="1972" y="277" width="86" height="86" rx="12" fill="#fff" stroke="#ca8a39" stroke-width="2"/>
+<g transform="translate(1983,288)" fill="none" stroke="#ca8a39" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="8" width="52" height="12" rx="3"/><rect x="6" y="26" width="52" height="12" rx="3"/><rect x="6" y="44" width="52" height="12" rx="3"/></g>
+<text x="2015" y="392" text-anchor="middle" font-size="21" font-weight="700" style="fill:#253449">Workers</text>
+<text x="2015" y="416" text-anchor="middle" font-size="16" font-weight="400" style="fill:#53657b">longer work · in the KB</text>
+<text x="2015" y="438" text-anchor="middle" font-size="16" font-weight="400" style="fill:#53657b">follow-ups to the same one</text>
+<rect x="1857" y="517" width="86" height="86" rx="12" fill="#fff" stroke="#ca8a39" stroke-width="2"/>
+<g transform="translate(1868,528)" fill="none" stroke="#ca8a39" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="12" r="6"/><circle cx="18" cy="52" r="6"/><circle cx="46" cy="22" r="6"/><path d="M18 18v28M46 28c0 12-28 8-28 18"/></g>
+<text x="1900" y="632" text-anchor="middle" font-size="21" font-weight="700" style="fill:#253449">Team workspace</text>
+<text x="1900" y="656" text-anchor="middle" font-size="16" font-weight="400" style="fill:#53657b">CLAUDE.md · pulled hourly</text>
+<rect x="2087" y="517" width="86" height="86" rx="12" fill="#fff" stroke="#ca8a39" stroke-width="2"/>
+<g transform="translate(2098,528)" fill="none" stroke="#ca8a39" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="10" width="52" height="46" rx="6"/><path d="M6 24h52M20 4v12M44 4v12M16 34h8M28 34h8M40 34h8M16 44h8M28 44h8"/></g>
+<text x="2130" y="632" text-anchor="middle" font-size="21" font-weight="700" style="fill:#253449">Google</text>
+<text x="2130" y="656" text-anchor="middle" font-size="16" font-weight="400" style="fill:#53657b">via the KB's lib, as you</text>
+<rect x="1857" y="697" width="86" height="86" rx="12" fill="#fff" stroke="#ca8a39" stroke-width="2"/>
+<g transform="translate(1868,708)" fill="none" stroke="#ca8a39" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><rect x="10" y="4" width="44" height="56" rx="5"/><path d="M20 18h24M20 28h24M20 38h14M20 48l4 4 8-8"/></g>
+<text x="1900" y="812" text-anchor="middle" font-size="21" font-weight="700" style="fill:#253449">Linear</text>
+<text x="1900" y="836" text-anchor="middle" font-size="16" font-weight="400" style="fill:#53657b">issues</text>
+<rect x="2087" y="697" width="86" height="86" rx="12" fill="#fff" stroke="#ca8a39" stroke-width="2"/>
+<g transform="translate(2098,708)" fill="none" stroke="#ca8a39" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="32" cy="32" r="24"/><path d="M8 32h48M32 8c-10 12-10 36 0 48M32 8c10 12 10 36 0 48"/></g>
+<text x="2130" y="812" text-anchor="middle" font-size="21" font-weight="700" style="fill:#253449">Web</text>
+<text x="2130" y="836" text-anchor="middle" font-size="16" font-weight="400" style="fill:#53657b">current facts</text>
+<polyline class="edge" points="2015,444 2015,480" marker-end="url(#arr)"/>
+<rect x="837" y="1007" width="86" height="86" rx="12" fill="#fff" stroke="#489b96" stroke-width="2"/>
+<g transform="translate(848,1018)" fill="none" stroke="#489b96" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 44a12 12 0 0 1 2-24 16 16 0 0 1 30 4 10 10 0 0 1 0 20z"/><path d="M32 52V30M24 37l8-8 8 8"/></g>
+<text x="880" y="1122" text-anchor="middle" font-size="21" font-weight="700" style="fill:#253449">R2</text>
+<text x="880" y="1146" text-anchor="middle" font-size="16" font-weight="400" style="fill:#53657b">only if you keep audio</text>
+<text x="880" y="1168" text-anchor="middle" font-size="16" font-weight="400" style="fill:#53657b">local copies kept 3 days</text>
+<rect x="1317" y="1007" width="86" height="86" rx="12" fill="#fff" stroke="#489b96" stroke-width="2"/>
+<g transform="translate(1328,1018)" fill="none" stroke="#489b96" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="32" cy="12" rx="22" ry="7"/><path d="M10 12v40c0 9 44 9 44 0V12M10 32c0 9 44 9 44 0"/></g>
+<text x="1360" y="1122" text-anchor="middle" font-size="21" font-weight="700" style="fill:#253449">Transcript store</text>
+<text x="1360" y="1146" text-anchor="middle" font-size="16" font-weight="400" style="fill:#53657b">Supabase · beside Fireflies calls</text>
+<rect x="1557" y="1007" width="86" height="86" rx="12" fill="#fff" stroke="#489b96" stroke-width="2"/>
+<g transform="translate(1568,1018)" fill="none" stroke="#489b96" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 10h48v32H26l-12 10V42H8z"/><path d="M18 22h28M18 31h18"/></g>
+<text x="1600" y="1122" text-anchor="middle" font-size="21" font-weight="700" style="fill:#253449">#alerts</text>
+<text x="1600" y="1146" text-anchor="middle" font-size="16" font-weight="400" style="fill:#53657b">watchdog alarms</text>
+<rect x="1077" y="1007" width="86" height="86" rx="12" fill="#fff" stroke="#489b96" stroke-width="2"/>
+<g transform="translate(1088,1018)" fill="none" stroke="#489b96" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 56h52M14 48V30M26 48V18M38 48V36M50 48V10"/></g>
+<text x="1120" y="1122" text-anchor="middle" font-size="21" font-weight="700" style="fill:#253449">LotusOS</text>
+<text x="1120" y="1146" text-anchor="middle" font-size="16" font-weight="400" style="fill:#53657b">dashboard.py · live page</text>
+<text x="1120" y="1168" text-anchor="middle" font-size="16" font-weight="400" style="fill:#53657b">tailnet only · :8443</text>
+<polyline class="edge" points="640,834 640,890 1120,890 1120,1005" marker-end="url(#arr)"/>
+<text x="1132" y="960" text-anchor="start" font-size="17" font-weight="400" style="fill:#253449" class="el">tails logs/</text>
+<polyline class="edge" points="880,778 880,1005" marker-end="url(#arr)" stroke-dasharray="9 7"/>
+<text x="892" y="960" text-anchor="start" font-size="17" font-weight="400" style="fill:#253449" class="el">hourly</text>
+<polyline class="edge" points="1360,830 1360,1005" marker-end="url(#arr)"/>
+<text x="1372" y="960" text-anchor="start" font-size="17" font-weight="400" style="fill:#253449" class="el">work conversations</text>
+<rect x="1857" y="1007" width="86" height="86" rx="12" fill="#fff" stroke="#6e8195" stroke-width="2"/>
+<g transform="translate(1868,1018)" fill="none" stroke="#6e8195" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="32" cy="32" r="24"/><path d="M32 16v16l11 7"/></g>
+<text x="1900" y="1122" text-anchor="middle" font-size="21" font-weight="700" style="fill:#253449">Watchdog</text>
+<text x="1900" y="1146" text-anchor="middle" font-size="16" font-weight="400" style="fill:#53657b">every 5 min: hearing?</text>
+<text x="1900" y="1168" text-anchor="middle" font-size="16" font-weight="400" style="fill:#53657b">unsent · archive · disk</text>
+<rect x="2087" y="1007" width="86" height="86" rx="12" fill="#fff" stroke="#6e8195" stroke-width="2"/>
+<g transform="translate(2098,1018)" fill="none" stroke="#6e8195" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M32 4l24 9v17c0 15-10 26-24 30C18 56 8 45 8 30V13z"/><path d="M21 31l8 8 14-15"/></g>
+<text x="2130" y="1122" text-anchor="middle" font-size="21" font-weight="700" style="fill:#253449">Restarts</text>
+<text x="2130" y="1146" text-anchor="middle" font-size="16" font-weight="400" style="fill:#53657b">Lotus if it stops</text>
+<text x="2130" y="1168" text-anchor="middle" font-size="16" font-weight="400" style="fill:#53657b">or the mic stalls 5 s</text>
+<polyline class="edge" points="1855,1050 1645,1050" marker-end="url(#arr)" stroke-dasharray="9 7"/>
+<text x="1750" y="1038" text-anchor="middle" font-size="17" font-weight="400" style="fill:#253449" class="el">alarms</text>
+<rect x="115" y="1007" width="86" height="86" rx="12" fill="#fff" stroke="#c0504d" stroke-width="2"/>
+<g transform="translate(126,1018)" fill="none" stroke="#c0504d" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><rect x="22" y="4" width="20" height="34" rx="10"/><path d="M12 28c0 12 9 20 20 20s20-8 20-20M32 48v10M22 58h20"/></g>
+<text x="158" y="1122" text-anchor="middle" font-size="21" font-weight="700" style="fill:#253449">onboard.py</text>
+<text x="158" y="1146" text-anchor="middle" font-size="16" font-weight="400" style="fill:#53657b">everyone, 2-4 min</text>
+<text x="158" y="1168" text-anchor="middle" font-size="16" font-weight="400" style="fill:#53657b">→ CLAUDE.md, words</text>
+<rect x="332" y="1007" width="86" height="86" rx="12" fill="#fff" stroke="#c0504d" stroke-width="2"/>
+<g transform="translate(343,1018)" fill="none" stroke="#c0504d" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="32" cy="18" r="10"/><path d="M12 56c0-12 9-20 20-20s20 8 20 20"/></g>
+<text x="375" y="1122" text-anchor="middle" font-size="21" font-weight="700" style="fill:#253449">voiceprints.py</text>
+<text x="375" y="1146" text-anchor="middle" font-size="16" font-weight="400" style="fill:#53657b">v1 from Fireflies</text>
+<text x="375" y="1168" text-anchor="middle" font-size="16" font-weight="400" style="fill:#53657b">refresh.py: v2+ (board)</text>
+<polyline class="edge" points="203,1050 330,1050" marker-end="url(#arr)"/>
+<rect x="50" y="1250" width="2200" height="260" rx="18" fill="#fff8ec" stroke="#d9a24b" stroke-width="2"/>
+<text x="78" y="1290" text-anchor="start" font-size="18" font-weight="700" style="fill:#a5671b">HOW IT'S DOING (measured Oct 30)</text>
+<text x="1180" y="1290" text-anchor="start" font-size="18" font-weight="700" style="fill:#a5671b">ROUGH EDGES · NEXT</text>
+<text x="80" y="1330" text-anchor="start" font-size="17" font-weight="400" style="fill:#253449">• Lines reach Lotus 1.3-2.4 s after you stop (MacBook) · it talks after its first sentence</text>
+<text x="80" y="1360" text-anchor="start" font-size="17" font-weight="400" style="fill:#253449">• First reply after a restart: no wait, the session opens at start-up (was ~4 s)</text>
+<text x="80" y="1390" text-anchor="start" font-size="17" font-weight="400" style="fill:#253449">• A question split by a pause: the stale turn restarts · answered 1.0 s after the 2nd piece</text>
+<text x="80" y="1420" text-anchor="start" font-size="17" font-weight="400" style="fill:#253449">• Talk over Lotus for 0.3 s and it stops · its voice starts in ~0.05 s</text>
+<text x="80" y="1450" text-anchor="start" font-size="17" font-weight="400" style="fill:#253449">• Who's talking: 362 right, 18 wrong of 700 labelled lines · the rest Unknown (Nov 10)</text>
+<text x="1180" y="1330" text-anchor="start" font-size="17" font-weight="400" style="fill:#253449">• Echo after moving the board: one cut-off reply, then Lotus ignores its own echo while it re-learns</text>
+<text x="1180" y="1360" text-anchor="start" font-size="17" font-weight="400" style="fill:#253449">• Only the board's own speaker cancels cleanly · watchdog's hearing check is blind on Wi-Fi</text>
+<text x="1180" y="1390" text-anchor="start" font-size="17" font-weight="400" style="fill:#253449">• The mini's Whisper is ~5x slower than the MacBook's (0.84 vs 0.17 s a clip)</text>
+<text x="1180" y="1420" text-anchor="start" font-size="17" font-weight="400" style="fill:#253449">• A conversation's first short lines are often Unknown · "Lotus" text check benched</text>
+<text x="1180" y="1450" text-anchor="start" font-size="17" font-weight="400" style="fill:#253449">• Any voice stops Lotus, a TV included</text>
+<text x="1180" y="1480" text-anchor="start" font-size="17" font-weight="400" style="fill:#253449">• Unplugging the board while Lotus runs can bring its audio back at 3x: restart Lotus</text>
+</svg>

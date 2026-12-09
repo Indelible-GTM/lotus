@@ -1,0 +1,20 @@
+{
+  "_about": "A made-up team for the tests (tests/_env.py points LOTUS_TEAM here), so no test depends on a real deployment's private/team.json.",
+  "company": "Acme",
+  "room": "Acme office: Maya, Theo and Lena, the three partners",
+  "folder": "~/acme",
+  "folder_name": "acme",
+  "domain": "acme.com",
+  "admin": "Maya",
+  "people": [
+    {"name": "Maya", "email": "maya@acme.com", "partner": true},
+    {"name": "Theo", "email": "theo@acme.com", "partner": true, "say_as": "Tayo"},
+    {"name": "Lena", "email": "lena@acme.com", "partner": true, "say_as": "Layna"}
+  ],
+  "vocabulary": "Maya, Theo, Lena, Lotus, Acme, Globex, Umbrella, PostHog.",
+  "alert_channel": "C000TEST",
+  "alert_token_env": "SLACK_BOT_TOKEN",
+  "bot_name": "Lotus (Acme)",
+  "brand": "Lotus · Acme",
+  "browser_account": "lotus@acme.com"
+}

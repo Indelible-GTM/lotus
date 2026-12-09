@@ -1,0 +1,37 @@
+# Lotus in Docker: the board connects over Wi-Fi to port 7860 (put it behind https for the board to reach it from
+# anywhere), speech-to-text runs on Groq, and everything Lotus keeps lives in ./data (mounted at /data).
+#
+#   cp .env.example lotus.env      # CLAUDE_CODE_OAUTH_TOKEN and GROQ_API_KEY at least; LOTUS_BOARD_KEY=$(openssl rand -hex 16)
+#   echo 'LOTUS_TEAM_NAME=Acme' >> lotus.env; echo 'LOTUS_PEOPLE=Ana:CEO,Ben' >> lotus.env
+#   docker compose up -d --build
+#   docker compose logs -f lotus    # then the dashboard: http://127.0.0.1:7861
+#
+# Voiceprints: record each person on any machine with the repo (.venv/bin/python onboard.py record data/workspace), then
+#   docker compose exec lotus python3 voiceprints.py build /data/workspace --no-fireflies
+# The image is built for x86_64 (its CLIs are amd64 builds); on an Apple-silicon Mac Docker runs it emulated, slowly:
+# there, prefer running Lotus natively (./install.sh).
+services:
+  lotus:
+    build:
+      context: .
+      dockerfile: machine/Dockerfile
+    platform: linux/amd64
+    image: lotus:local
+    env_file: lotus.env
+    environment:
+      LOTUS_HOME: /data               # the volume below (start.sh: team.json, workspace/, transcripts/, spk/ live there)
+      LOTUS_BOARD: wifi               # in a container there's no USB board or Mac mic: only the Wi-Fi board
+      LOTUS_WHISPER: groq             # no Apple silicon here
+      LOTUS_DASHBOARD_HOST: "::"      # so the published port reaches it; the port is published on localhost only
+      LOTUS_DASHBOARD_PORT: "7861"
+      LOTUS_TRANSCRIPTS: ${LOTUS_TRANSCRIPTS:-files}
+      LOTUS_TEAM: /data/team.json     # team.py's file (LOTUS_TEAM_NAME/LOTUS_PEOPLE in lotus.env write it the first time)
+      LOTUS_KB: /data/workspace       # the team's folder: Lotus's working directory, its CLAUDE.md
+    volumes:
+      - ./data:/data
+    ports:
+      - "7860:7860"                    # the board's WebSocket (board.py)
+      - "127.0.0.1:7861:7861"          # the dashboard: transcripts, so this machine only
+    stop_signal: SIGINT                # listen.py closes the hour's WAV and wraps up on SIGINT
+    stop_grace_period: 30s
+    restart: unless-stopped

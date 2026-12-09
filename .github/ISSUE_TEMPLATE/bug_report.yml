@@ -1,0 +1,61 @@
+name: Bug report
+description: Something in Lotus doesn't work as it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Please don't paste recordings, transcripts, voiceprints, keys or anyone's personal details. For a security problem, see SECURITY.md instead.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What did you see, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How to reproduce
+      description: The steps, or the situation in the room (how many people, a TV on, on a call...).
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: How you run Lotus
+      options:
+        - MacBook taste mode
+        - Board on USB
+        - Board over Wi-Fi
+        - Other
+    validations:
+      required: true
+  - type: dropdown
+    id: host
+    attributes:
+      label: Where Lotus runs
+      options:
+        - Mac (Apple silicon)
+        - Mac (Intel)
+        - Cloud machine (Fly, Docker)
+        - Linux machine
+        - Other
+  - type: dropdown
+    id: whisper
+    attributes:
+      label: Transcription
+      options:
+        - Local (mlx-whisper)
+        - Groq
+  - type: input
+    id: version
+    attributes:
+      label: Lotus version or commit
+      placeholder: "0.1.0, or the output of git rev-parse --short HEAD"
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: The relevant part of logs/lotus.log or the install output, with names and conversation text removed.
+      render: text

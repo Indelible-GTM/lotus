@@ -1,0 +1,17 @@
+# Python 3.12. Also needs ffmpeg, and a Claude credential (ANTHROPIC_API_KEY, or a Claude Code login on the machine).
+# install.sh installs these into .venv. mlx-whisper (local Whisper) only installs on Apple silicon; elsewhere Whisper runs
+# on Groq (LOTUS_WHISPER=groq). On Linux, install.sh puts in torch from the CPU index first (the default pulls CUDA).
+aiohttp==3.14.5
+av==17.1.0
+boto3==1.43.117
+claude-agent-sdk==0.2.174
+mcp==2.3.0
+mlx-whisper==0.4.3; sys_platform == "darwin" and platform_machine == "arm64"
+numpy==2.5.4
+onnxruntime==1.31.1
+pocket-tts==4.0.1
+requests==2.34.2   # tts.py, a hosted voice (pocket-tts needs it too)
+PyJWT[crypto]==2.15.1   # calendars (calls.py)
+sounddevice==0.5.6
+typesafe-sdk==0.7.5
+cryptography==50.0.2

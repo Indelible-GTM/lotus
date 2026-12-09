@@ -1,0 +1,27 @@
+# The relay on Fly.io: one always-on machine (every socket must reach the same process; it keeps who is connected in
+# memory). From the repo root:
+#   fly apps create lotus-relay
+#   fly secrets set --app lotus-relay LOTUS_ID_URL=https://<lotus id>      (or RELAY_DEV_TOKENS='{...}' for testing)
+#   fly deploy --config relay/fly.toml --dockerfile relay/Dockerfile --ha=false .
+app = "lotus-relay"
+primary_region = "sjc"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = "off"
+  auto_start_machines = true
+  min_machines_running = 1
+
+  [[http_service.checks]]
+    grace_period = "5s"
+    interval = "30s"
+    method = "GET"
+    path = "/healthz"
+    timeout = "5s"
+
+# One dedicated core holds about 75 rooms at once (shared-cpu-1x: 5 to 9, then everyone's audio lags). A bigger size doesn't
+# help, since the relay is one process: past about 60 rooms, plan the second machine (docs/managed.md, the relay load test).
+[[vm]]
+  size = "performance-1x"
+  memory = "2gb"

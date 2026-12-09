@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Lotus room</title>
+<meta name="description" content="This device is Lotus's ears and voice in the room.">
+<meta name="theme-color" content="#0f1115">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Lotus">
+<!-- The site that serves this page may fill these in: the relay and Lotus ID's address (pairing). -->
+<meta name="lotus-relay" content="">
+<meta name="lotus-id" content="">
+<!-- And where a person sets up this device (a site with accounts): an unpaired device is sent there. -->
+<meta name="lotus-setup" content="">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-180.png">
+<!-- The new design (look.js): the site with accounts has these at /static/. Anywhere else they aren't there, and this is the plain page. -->
+<link rel="stylesheet" href="/static/design.css"><link rel="stylesheet" href="/static/fonts.css"><link rel="stylesheet" href="look.css">
+<script src="/static/design.js"></script>
+<style>[hidden] { display: none !important; }
+  #leave:has(+ #leaving:not([hidden])) { display: none !important; }</style>
+<style id="plain">
+  :root { --bg: #0f1115; --fg: #eef0f4; --dim: #8a90a0; --card: #181b22; --line: #262a33;
+          --idle: #5b6170; --addressed: #f2f4f8; --work: #6aa7ff; --speaking: #7ee0b0; --muted: #e0a040;
+          --private: #c070ff; --trouble: #ff5a5a; --offline: #3a3f4a; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg);
+               font: 16px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; }
+  body { display: flex; flex-direction: column; align-items: center; padding: max(24px, env(safe-area-inset-top)) 16px
+         max(16px, env(safe-area-inset-bottom)); }
+  main { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 28px;
+         width: 100%; max-width: 420px; }
+  main > section, #tray { display: contents; }
+  .metal { display: none; }
+  #mute { order: 1; } #give { order: 2; } #joinroom { order: 3; } #pair, #join { order: 4; } #leave { order: 5; }
+  #ring { width: min(62vw, 260px); aspect-ratio: 1; border-radius: 50%; border: 10px solid var(--offline);
+          transition: border-color .25s, box-shadow .25s, transform .25s; }
+  #ring[data-s=idle] { border-color: var(--idle); }
+  #ring[data-s=addressed] { border-color: var(--addressed); box-shadow: 0 0 40px #ffffff30; }
+  #ring[data-s=work] { border-color: var(--work); animation: spin 2.4s linear infinite;
+                       border-top-color: transparent; }
+  #ring[data-s=speaking] { border-color: var(--speaking); animation: pulse 1s ease-in-out infinite; }
+  #ring[data-s=muted] { border-color: var(--muted); }
+  #ring[data-s=private] { border-color: var(--private); }
+  #ring[data-s=trouble] { border-color: var(--trouble); }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @keyframes pulse { 50% { transform: scale(1.04); box-shadow: 0 0 36px #7ee0b040; } }
+  #level { width: 140px; height: 4px; border-radius: 2px; background: var(--line); overflow: hidden; }
+  #level i { display: block; height: 100%; width: 0; background: var(--dim); transition: width .08s; }
+  #status { font-size: 20px; font-weight: 600; text-align: center; min-height: 1.4em; }
+  #detail { color: var(--dim); text-align: center; min-height: 2.8em; max-width: 340px; }
+  #take { width: min(100%, 280px); }
+  #finish { margin: -12px 0 0; color: var(--dim); font-size: 14px; text-align: center; max-width: 340px; }
+  #finish a { color: var(--work); }
+  button, a.button { font: inherit; font-weight: 600; border: 0; border-radius: 999px; padding: 14px 28px; background: var(--fg);
+                     color: var(--bg); cursor: pointer; }
+  a.button { text-decoration: none; text-align: center; }
+  button.quiet { background: var(--card); color: var(--fg); border: 1px solid var(--line); padding: 8px 16px;
+                 font-weight: 500; font-size: 14px; }
+  #notice { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--dim); }
+  #notice i { width: 8px; height: 8px; border-radius: 50%; background: var(--speaking); opacity: .7; flex: none; }
+  #notice[data-s=muted] i { background: var(--muted); }
+  #notice[data-s=private] i { background: var(--private); }
+  #notice[data-s=hushed] { color: var(--fg); }
+  #notice[data-s=hushed] i { background: var(--trouble); opacity: 1; }
+  /* This page's own mute: the mic sends nothing Lotus can hear. Big, and plainly on or off. */
+  #mute { width: min(100%, 280px); padding: 16px 28px; font-size: 18px; background: var(--card); color: var(--fg);
+          border: 2px solid var(--line); }
+  #mute[aria-pressed=true] { background: var(--trouble); border-color: var(--trouble); color: #fff; }
+  /* Join a room: plain to see until this device's own room is live, then small under Mute (room.js, ring). */
+  #joinroom:not(.quiet) { width: min(100%, 280px); background: var(--bg); color: var(--fg); border: 2px solid var(--work); }
+  #ring[data-hushed] { border-style: dashed; opacity: .55; }
+  /* Notes from Lotus: an answer it owes the room (said at the next pause), and what it's working on now. */
+  #owed { width: 100%; background: var(--card); border: 1px solid var(--line); border-left: 4px solid var(--speaking);
+          border-radius: 12px; padding: 12px 14px; }
+  #owed b { display: block; font-size: 14px; color: var(--speaking); margin-bottom: 4px; }
+  #owed p { margin: 0; overflow-wrap: anywhere; }
+  #working { color: var(--dim); font-size: 14px; text-align: center; max-width: 340px; overflow-wrap: anywhere; }
+  /* Cards Lotus puts on the screen (screen.py): a key to save, a program's sign-in, a link or a few steps. */
+  #cards { width: 100%; display: flex; flex-direction: column; gap: 12px; }
+  #cards .card { background: var(--card); border: 1px solid var(--line); border-left: 4px solid var(--work); border-radius: 12px;
+                 padding: 14px; display: flex; flex-direction: column; gap: 10px; overflow-wrap: anywhere; }
+  #cards b { font-size: 16px; }
+  #cards p, #cards ol { margin: 0; }
+  #cards a:not(.button) { color: var(--work); }
+  #cards form { display: flex; flex-direction: column; gap: 10px; }
+  #cards label { display: flex; flex-direction: column; gap: 4px; font-size: 14px; color: var(--dim); }
+  #cards input { font: inherit; font-size: 16px; padding: 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); }
+  #cards .code { font: 600 28px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .12em; text-align: center; }
+  #cards .small { font-size: 13px; color: var(--dim); }
+  #cards .top, #givelink .top { display: flex; gap: 10px; align-items: center; font-size: 13px; color: var(--dim); } .cap { flex: 1; } .top .x { padding: 4px 10px; background: none; color: inherit; }
+  #cards .logo { display: none; } #cards .acts { display: flex; flex-wrap: wrap; gap: 8px; } #cards .line { display: flex; justify-content: space-between; align-items: center; gap: 10px; } #cards .words p { white-space: pre-line; margin-top: 8px; }
+  #givelink { width: 100%; display: flex; flex-direction: column; gap: 10px; } #givelink input { font: inherit; font-size: 16px; padding: 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); color: var(--fg); }
+  #linksays { margin: 0; color: var(--dim); font-size: 14px; }
+  #pair, #join { display: flex; flex-direction: column; gap: 12px; width: 100%; }
+  #join p { margin: 0; color: var(--dim); text-align: center; }
+  #jamchoice { display: flex; flex-direction: column; gap: 12px; }
+  #jammeans { font-size: 14px; }
+  #jamjust { margin-top: 8px; background: transparent; color: var(--fg); border: 2px solid var(--line); }
+  #mine { width: 100%; display: flex; flex-direction: column; gap: 12px; align-items: center; }
+  #mine label { display: flex; align-items: center; gap: 12px; min-height: 44px; cursor: pointer; }
+  #jobson { appearance: none; flex: none; width: 46px; height: 28px; margin: 0; border-radius: 14px; background: var(--line); position: relative; cursor: pointer; transition: background .15s; }
+  #jobson::after { content: ""; position: absolute; top: 3px; left: 3px; width: 22px; height: 22px; border-radius: 50%; background: var(--fg); transition: transform .15s; }
+  #jobson:checked { background: #2f7d5b; }
+  #jobson:checked::after { transform: translateX(18px); }
+  #did { width: 100%; max-height: 38vh; overflow-y: auto; margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; }
+  #did:empty { display: none; }
+  #did li { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; font-size: 14px; overflow-wrap: anywhere; }
+  #did b { display: block; color: var(--dim); font-size: 13px; font-weight: 600; }
+  #did li[data-s=running] { border-left: 4px solid var(--work); }
+  #pair input, #join input { font: inherit; padding: 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--card);
+                color: var(--fg); text-align: center; letter-spacing: .08em; }
+  footer { margin-top: 16px; width: 100%; max-width: 420px; display: flex; flex-direction: column; gap: 10px; align-items: center; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+  #diag { width: 100%; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px;
+          font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--dim); white-space: pre-wrap;
+          overflow-wrap: anywhere; }
+</style>
+</head>
+<body>
+<main data-design="../../room/design/room">
+<section id="room" data-screen="07-07">
+  <div id="ring" data-s="offline" aria-hidden="true"></div>
+  <div id="level" aria-hidden="true"><i></i></div>
+  <div id="status" role="status" aria-live="polite">Starting…</div>
+  <div id="detail"></div>
+  <!-- The main box and the grille's tab, in the new design only: look.js writes them. -->
+  <p class="metal" id="kind" data-at="text:LOTUS ·"></p>
+  <p class="metal" id="presence" data-at="text:presence"></p>
+  <h1 class="metal" id="line" data-at="caption" role="status" aria-live="polite"></h1>
+  <p class="metal" id="tab" data-at="status"></p>
+  <p class="metal" id="tab2" data-at="status:2"></p>
+  <a class="metal" id="home" data-at="button:profile-badge" aria-label="Your account"></a>
+  <p class="metal" id="initials" data-at="text:MC" aria-hidden="true"></p>
+  <button class="metal" id="hearing" type="button" data-at="button:jewel-bottom" aria-label="Hearing: sound settings and details" aria-expanded="false"></button>
+  <button id="mute" type="button" data-at="button:grille" aria-pressed="false">Mute</button>
+  <button id="joinroom" type="button" data-at="button:Join another room">Join a room</button>
+  <button class="metal" id="jobs" type="button" data-at="button:jewel-top" aria-label="What Lotus finished today" aria-expanded="false"></button>
+  <button class="quiet" id="clip" type="button" aria-label="Give Lotus a link" aria-expanded="false" hidden>Give Lotus a link</button>
+  <div class="metal" id="dropping" aria-hidden="true"><span>Drop it for Lotus</span></div>
+  <!-- Everything else the room can show, one under the other: in the new design, on the card under the main box. -->
+  <div id="tray">
+    <p id="finish" hidden>Signing in to something for Lotus? You can finish it on your <a target="_blank" rel="noopener">account page</a>, under Your keys.</p>
+    <button id="take" type="button" hidden>Use this device instead</button>
+    <div id="owed" role="status" aria-live="polite" hidden><b></b><p></p></div>
+    <div id="working" hidden></div>
+    <form id="givelink" hidden>
+      <div class="top"><span class="cap">Give Lotus a link</span><button class="x" type="button" id="linkno" aria-label="Close">✕</button></div>
+      <input id="linkbox" inputmode="url" autocomplete="off" autocapitalize="off" placeholder="Paste a link" aria-label="A link for Lotus">
+      <button type="submit">Give to Lotus</button>
+    </form>
+    <p id="linksays" role="status" hidden></p>
+    <div id="cards" hidden></div>
+    <!-- In someone else's room (docs/room.md, "Joining a room"): whether their own Lotus may do things there, and what it did. -->
+    <section id="mine" hidden>
+      <label><input type="checkbox" role="switch" id="jobson"> Let my Lotus do things here</label>
+      <button class="quiet" type="button" id="stopjobs" hidden>Stop</button>
+      <ul id="did" aria-live="polite"></ul>
+    </section>
+    <button id="start" hidden>Start</button>
+    <a class="button" id="setup" hidden></a>
+    <button class="quiet" id="give" type="button" hidden>Give it back to the board</button>
+    <form id="pair" hidden>
+      <input id="code" autocomplete="one-time-code" autocapitalize="characters" placeholder="Pairing code or link" required>
+      <button type="submit">Pair this device</button>
+    </form>
+    <!-- Someone else's room, joined with the code its Lotus says (docs/room.md, "Joining a room"). -->
+    <form id="join" hidden>
+      <input id="jamcode" inputmode="numeric" autocomplete="off" maxlength="6" placeholder="Room code (6 digits)" aria-label="Room code">
+      <p id="jamwho" hidden></p>
+      <button type="submit" id="jamgo">Next</button>
+      <div id="jamchoice" hidden>
+        <button type="button" id="jamyes" aria-describedby="jammeans">Join, and let my Lotus do things</button>
+        <p id="jammeans">Your Lotus can use your tools here until you leave. Only say yes in a room you trust.</p>
+        <button type="button" id="jamjust">Just join</button>
+      </div>
+      <button class="quiet" type="button" id="jamcancel">Cancel</button>
+    </form>
+    <button id="leave" type="button" hidden>Leave the room</button>
+    <div id="leaving" role="group" aria-labelledby="leavewho" hidden>
+      <b id="leavewho"></b>
+      <p>You go back to your own Lotus.</p>
+      <button type="button" id="leaveyes">Leave room</button>
+      <button type="button" id="stay">Stay</button>
+    </div>
+  </div>
+</section>
+</main>
+<footer>
+  <div id="notice" role="status" hidden><i aria-hidden="true"></i><span></span></div>
+  <div class="row">
+    <button class="quiet" id="duplex" type="button">Talk-over: on</button>
+    <button class="quiet" id="showdiag" type="button">Details</button>
+  </div>
+  <div id="diag" hidden></div>
+</footer>
+<script src="room.js"></script>
+<script src="grille.js"></script>
+<script src="look.js"></script>
+</body>
+</html>

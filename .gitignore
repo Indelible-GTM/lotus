@@ -1,0 +1,35 @@
+# real conversation content
+recordings/
+logs/
+*.log
+# environments
+.venv/
+__pycache__/
+# voiceprints and models (biometric, large)
+spk/
+tts/
+# Mac mini audio archive (archive.py) and per-box settings
+audio/
+!lotusid/web/static/home/assets/audio/
+lotus.env
+lotus.env.*
+jarvis.env
+jarvis.env.*
+# self-hosted settings and the team's data (setup wizard)
+.env
+.env.tmp
+data/
+# customer onboarding records (names, emails; local-vault secrets when testing)
+companies/
+transcripts/
+# secrets written by install.sh
+.env
+.env.*
+!.env.example
+lotus-site.txt
+# the managed install (install.sh, wizard.py): the ChatGPT sign-in, Codex, uv's cache and Python
+codex-home/
+bin/
+.cache/
+.python/
+builder/.sandbox.json
